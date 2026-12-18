@@ -12,6 +12,7 @@ export interface SessionUser {
   email: string;
   type: string;
   title: string | null;
+  is_superadmin?: number;
 }
 
 export interface Membership {
@@ -71,14 +72,24 @@ export async function getAuth(): Promise<AuthContext | null> {
   if (!token) return null;
   const row = db
     .prepare(
-      `SELECT u.id, u.name, u.email, u.type, u.title, s.expires_at
+      `SELECT u.id, u.name, u.email, u.type, u.title, u.is_superadmin, u.status, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token = ?`,
     )
     .get(token) as
-    | { id: string; name: string; email: string; type: string; title: string | null; expires_at: string }
+    | {
+        id: string;
+        name: string;
+        email: string;
+        type: string;
+        title: string | null;
+        is_superadmin: number;
+        status: string;
+        expires_at: string;
+      }
     | undefined;
   if (!row) return null;
+  if (row.status === 'SUSPENDED') return null; // platform-suspended account
   if (row.expires_at < new Date().toISOString()) {
     db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
     return null;
@@ -93,7 +104,7 @@ export async function getAuth(): Promise<AuthContext | null> {
     .all(row.id) as unknown as Membership[];
   const plainMemberships = memberships.map((m) => ({ ...m }));
   return {
-    user: { id: row.id, name: row.name, email: row.email, type: row.type, title: row.title },
+    user: { id: row.id, name: row.name, email: row.email, type: row.type, title: row.title, is_superadmin: row.is_superadmin },
     memberships: plainMemberships,
     primaryOrg: plainMemberships[0] ?? null,
   };

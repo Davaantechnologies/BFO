@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { uploadImage } from '@/lib/images';
 import { guard, json, err, readJson } from '@/lib/api';
 import { newId } from '@/lib/crypto';
 import { writeAudit } from '@/lib/audit';
@@ -37,10 +38,10 @@ export async function POST(req: Request) {
 
   let imageUrl = b.image_url || null;
   if (b.image_file && typeof b.image_file === 'string') {
-    // data URL stored inline (small product images)
     if (!b.image_file.startsWith('data:image/')) return err('Product image must be an image data URL', 422);
     if (b.image_file.length > 700_000) return err('Image too large (max ~500KB)', 422);
-    imageUrl = b.image_file;
+    // Cloudinary when configured (only the CDN URL is stored); data URL otherwise.
+    imageUrl = await uploadImage(b.image_file);
   }
 
   const id = newId('prd');

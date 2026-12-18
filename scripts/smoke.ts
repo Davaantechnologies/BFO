@@ -330,6 +330,70 @@ async function main() {
   const staffExpense = await staff.req('POST', '/api/expenses', { spent_date: '2026-12-01', category_code: '5900', amount: 10 });
   t('staff cannot post expense (403)', staffExpense.status === 403, String(staffExpense.status));
 
+  // ===== platform admin (superadmin portal) =====
+  const adminOverview = await owner.req('GET', '/api/admin/overview');
+  t('admin overview (owner is superadmin)', adminOverview.status === 200 && typeof adminOverview.json?.orgs?.total === 'number', String(adminOverview.status));
+  const adminOrgs = await owner.req('GET', '/api/admin/orgs');
+  t('admin orgs lists workspaces', adminOrgs.status === 200 && (adminOrgs.json?.orgs || []).length > 0, String(adminOrgs.json?.orgs?.length));
+  const adminUsers = await owner.req('GET', '/api/admin/users');
+  t('admin users lists accounts', adminUsers.status === 200 && (adminUsers.json?.users || []).length > 0, String(adminUsers.json?.users?.length));
+  const staffAdmin = await staff.req('GET', '/api/admin/overview');
+  t('non-superadmin blocked from admin API (403)', staffAdmin.status === 403, String(staffAdmin.status));
+
+  // ===== signup →1-month trial → onboarding → suspend lifecycle =====
+  const regEmail = `${uniq()}@example.com`;
+  const reg = new Client();
+  const regR = await reg.req('POST', '/api/auth/register', {
+    name: 'Trial Co',
+    email: regEmail,
+    password: 'test1234',
+    orgName: 'Trial Co Pvt',
+    stateCode: '27',
+  });
+  t('register creates workspace', regR.status === 201 && !!regR.json?.orgId, String(regR.status));
+  const regSettings = await reg.req('GET', '/api/settings');
+  const trialEnd = regSettings.json?.org?.trial_ends_at;
+  const daysLeft = trialEnd ? (new Date(trialEnd).getTime() - Date.now()) / 86400000 : -1;
+  t('new signup gets ~30-day free trial', daysLeft > 29 && daysLeft <= 30.1, `${daysLeft.toFixed(2)}d`);
+  await page(reg, '/onboarding', 'Welcome to BFO');
+
+  const orgId = regR.json?.orgId;
+  const sus = await owner.req('PATCH', `/api/admin/orgs/${orgId}`, { status: 'SUSPENDED' });
+  t('admin can suspend workspace', sus.status === 200 && sus.json?.status === 'SUSPENDED', String(sus.status));
+  const blockedWrite = await reg.req('POST', '/api/expenses', { spent_date: '2026-12-01', category_code: '5900', amount: 10 });
+  t('suspended workspace writes blocked (403)', blockedWrite.status === 403, String(blockedWrite.status));
+  const rea = await owner.req('PATCH', `/api/admin/orgs/${orgId}`, { status: 'ACTIVE' });
+  t('admin can reactivate workspace', rea.status === 200 && rea.json?.status === 'ACTIVE', String(rea.status));
+
+  const expTrial = await owner.req('PATCH', `/api/admin/orgs/${orgId}`, { trialDays: -1 });
+  t('admin can expire a trial', expTrial.status === 200, String(expTrial.status));
+  const expiredWrite = await reg.req('POST', '/api/expenses', { spent_date: '2026-12-01', category_code: '5900', amount: 10 });
+  t('expired trial blocks writes (402)', expiredWrite.status === 402 && expiredWrite.json?.code === 'TRIAL_EXPIRED', `${expiredWrite.status} ${expiredWrite.json?.code || ''}`);
+  const clearTrial = await owner.req('PATCH', `/api/admin/orgs/${orgId}`, { clearTrial: true });
+  t('admin can clear trial limit', clearTrial.status === 200, String(clearTrial.status));
+
+  const usersList = await owner.req('GET', '/api/admin/users');
+  const freshUser = (usersList.json?.users || []).find((u: any) => u.email === regEmail);
+  const suspUser = await owner.req('PATCH', `/api/admin/users/${freshUser?.id}`, { status: 'SUSPENDED' });
+  t('admin can suspend user', suspUser.status === 200 && suspUser.json?.status === 'SUSPENDED', String(suspUser.status));
+  const relogin = new Client();
+  const reloginR = await relogin.req('POST', '/api/auth/login', { email: regEmail, password: 'test1234' });
+  t('suspended user cannot log in (403)', reloginR.status === 403, String(reloginR.status));
+  await owner.req('PATCH', `/api/admin/users/${freshUser?.id}`, { status: 'ACTIVE' });
+
+  // ===== landing page (unauthenticated, production-clean) =====
+  const anon = new Client();
+  const landing = await anon.req('GET', '/');
+  t(
+    'landing shows trial + pricing, no synthetic content',
+    landing.status === 200 &&
+      landing.text.includes('1-month free trial') &&
+      landing.text.includes('₹349') &&
+      !landing.text.includes('Hackathon') &&
+      !landing.text.includes('owner@demo.com'),
+    `status ${landing.status}`,
+  );
+
   // ===== session lifecycle =====
   await owner.req('POST', '/api/auth/logout');
   const after = await owner.req('GET', '/api/auth/me');

@@ -74,7 +74,7 @@ export default async function SettingsPage() {
           Resetting restores the full demo dataset (3 workspaces, invoices, GST history, journals). This cannot be undone.
         </p>
         <div className="mt-3">
-          <ResetDemo />
+          {process.env.BFO_ENABLE_DEMO_SEED === 'true' ? <ResetDemo /> : null}
         </div>
       </Card>
     </div>

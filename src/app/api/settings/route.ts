@@ -2,6 +2,7 @@ import { db } from '@/lib/db';
 import { guard, json, err, readJson } from '@/lib/api';
 import { isValidGstin, STATE_CODES } from '@/lib/gst';
 import { normalizePlan, PLANS } from '@/lib/plans';
+import { uploadImage, uploadDataUrls } from '@/lib/images';
 import { writeAudit } from '@/lib/audit';
 
 export async function GET(req: Request) {
@@ -20,9 +21,12 @@ export async function PATCH(req: Request) {
   const stateCode = gstin ? gstin.slice(0, 2) : b.state_code;
 
   if (b.logo_url !== undefined || b.receipt_theme !== undefined || b.receipt_config !== undefined) {
-    const logo = b.logo_url !== undefined ? (b.logo_url ? String(b.logo_url).slice(0, 7_000_000) : '') : undefined;
+    const rawLogo = b.logo_url !== undefined ? (b.logo_url ? String(b.logo_url).slice(0, 7_000_000) : '') : undefined;
+    // Cloudinary when configured — local data URL otherwise.
+    const logo = rawLogo ? await uploadImage(rawLogo) : rawLogo;
     const theme = b.receipt_theme !== undefined ? String(b.receipt_theme).toLowerCase().slice(0, 24) : undefined;
-    const config = b.receipt_config !== undefined ? (b.receipt_config ? JSON.stringify(b.receipt_config).slice(0, 16_000_000) : null) : undefined;
+    const uploadedConfig = b.receipt_config ? await uploadDataUrls(b.receipt_config) : b.receipt_config;
+    const config = b.receipt_config !== undefined ? (uploadedConfig ? JSON.stringify(uploadedConfig).slice(0, 16_000_000) : null) : undefined;
     db.prepare(
       `UPDATE organizations SET logo_url = COALESCE(?, logo_url), receipt_theme = COALESCE(?, receipt_theme), receipt_config = COALESCE(?, receipt_config) WHERE id = ?`,
     ).run(logo ?? null, theme ?? null, config ?? null, ctx.orgId);
@@ -35,6 +39,15 @@ export async function PATCH(req: Request) {
     db.prepare('UPDATE organizations SET plan = ? WHERE id = ?').run(plan, ctx.orgId);
     writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'PLAN_CHANGED', entity: 'organization', entityId: ctx.orgId, details: { plan } });
     return json({ ok: true, plan: PLANS[plan] });
+  }
+
+  if (b.onboarded_at !== undefined) {
+    // Marks the onboarding wizard complete (or reopens it with null).
+    db.prepare('UPDATE organizations SET onboarded_at = COALESCE(?, onboarded_at) WHERE id = ?').run(
+      b.onboarded_at ? String(b.onboarded_at) : null,
+      ctx.orgId,
+    );
+    return json({ ok: true });
   }
 
   db.prepare(

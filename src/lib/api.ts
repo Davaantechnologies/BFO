@@ -1,3 +1,4 @@
+import { db } from './db';
 import { getAuth, resolveOrgId, roleFor, type AuthContext } from './auth';
 import { can, type Action, type Role } from './rbac';
 
@@ -76,6 +77,24 @@ export async function guard(
   const role = roleFor(auth, orgId);
   if (!role) return err('Not a member of this workspace', 403);
   if (action && !can(role, action)) return err('You do not have permission for this action', 403);
+
+  // Platform state: suspended workspaces are read-only for members; expired
+  // trials block writes (settings/auth stay open so the plan can be changed).
+  const orgState = db
+    .prepare('SELECT status, trial_ends_at FROM organizations WHERE id = ?')
+    .get(orgId) as { status?: string; trial_ends_at?: string | null } | undefined;
+  if (orgState?.status === 'SUSPENDED') {
+    return err('This workspace has been suspended by the platform administrator. Contact support@gensolutions.in.', 403);
+  }
+  const isWrite = req.method !== 'GET' && req.method !== 'HEAD';
+  const path = url.pathname;
+  const exempt = path.startsWith('/api/auth/') || path.startsWith('/api/settings') || path.startsWith('/api/onboarding');
+  if (isWrite && !exempt && !auth.user.is_superadmin) {
+    const trialEnds = orgState?.trial_ends_at;
+    if (trialEnds && trialEnds < new Date().toISOString()) {
+      return err('Your 1-month free trial has ended. Choose a plan to keep billing — your data is safe.', 402, { code: 'TRIAL_EXPIRED' });
+    }
+  }
   return { auth, orgId, role, url };
 }
 
