@@ -11,7 +11,9 @@ const GST_RATES = [0, 0.25, 1.5, 3, 5, 12, 18, 28];
 
 export default function ProductForm({
   product,
+  initialBarcode,
 }: {
+  initialBarcode?: string;
   product?: {
     id: string;
     sku: string;
@@ -33,7 +35,7 @@ export default function ProductForm({
   const editing = !!product;
   const [f, setF] = useState({
     sku: product?.sku || '',
-    barcode: product?.barcode || '',
+    barcode: product?.barcode || initialBarcode || '',
     name: product?.name || '',
     description: product?.description || '',
     hsn_code: product?.hsn_code || '',
@@ -48,6 +50,12 @@ export default function ProductForm({
   const [imageUrl, setImageUrl] = useState<string | null>(product?.image_url || null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const scanBanner = !product && initialBarcode ? (
+    <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+      Created from an unregistered scan — barcode <span className="font-mono font-bold">{initialBarcode}</span> is pre-filled.
+    </div>
+  ) : null;
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF((s) => ({ ...s, [k]: e.target.value }));
@@ -102,6 +110,7 @@ export default function ProductForm({
 
   return (
     <div className="max-w-3xl">
+      {scanBanner}
       <PageHeader
         title={editing ? `Edit ${product!.name}` : 'Add product'}
         subtitle="SKU, HSN, tax rate and pricing flow straight into invoices, purchases and reports."

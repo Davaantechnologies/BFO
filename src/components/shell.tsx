@@ -71,6 +71,7 @@ const NAV: Array<{
     items: [
       { href: '/team', label: 'Team & Audit', icon: ShieldCheck, match: (p) => p.startsWith('/team'), roles: ['OWNER', 'MANAGER'] },
       { href: '/settings', label: 'Settings', icon: Settings, roles: ['OWNER', 'MANAGER', 'ACCOUNTANT'] },
+      { href: '/settings/devices', label: 'Devices & scanners', icon: ScanLine, roles: ['OWNER', 'MANAGER', 'ACCOUNTANT'] },
     ],
   },
 ];
