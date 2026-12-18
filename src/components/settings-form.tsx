@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, Field, ErrorNote } from './ui';
 import { useToast } from './toast';
-import { Save, Loader2 } from 'lucide-react';
+import { Save, Loader2, ImagePlus, Trash2 } from 'lucide-react';
 import { STATE_CODES } from '@/lib/gst';
 
 export function SettingsForm({ org }: { org: Record<string, any> }) {
@@ -28,6 +28,17 @@ export function SettingsForm({ org }: { org: Record<string, any> }) {
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [logo, setLogo] = useState<string>(org.logo_url || '');
+
+  function onLogo(file: File) {
+    if (file.size > 400_000) {
+      setError('Logo too large — keep it under 400KB (PNG/JPG/SVG)');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setLogo(String(reader.result));
+    reader.readAsDataURL(file);
+  }
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF((s) => ({ ...s, [k]: e.target.value }));
@@ -39,7 +50,7 @@ export function SettingsForm({ org }: { org: Record<string, any> }) {
       const res = await fetch('/api/settings', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...f, fy_start_month: Number(f.fy_start_month) }),
+        body: JSON.stringify({ ...f, fy_start_month: Number(f.fy_start_month), logo_url: logo }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not save settings');
@@ -59,6 +70,32 @@ export function SettingsForm({ org }: { org: Record<string, any> }) {
         Business profile
       </h2>
       {error ? <div className="mb-4"><ErrorNote>{error}</ErrorNote></div> : null}
+      <div className="mb-5 flex flex-wrap items-center gap-4 rounded-xl border border-dashed border-ink-300 bg-ink-50/50 p-4">
+        <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-xl border border-ink-200 bg-white">
+          {logo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logo} alt="Organisation logo" className="max-h-full max-w-full object-contain" />
+          ) : (
+            <ImagePlus size={20} className="text-ink-400" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-ink-800">Organisation logo</p>
+          <p className="text-xs text-ink-500">Printed on invoices, receipts and the invoice designer. PNG/JPG/SVG up to 400KB.</p>
+          <div className="mt-2 flex gap-2">
+            <label className="btn-secondary btn-sm cursor-pointer">
+              <ImagePlus size={14} /> {logo ? 'Replace logo' : 'Upload logo'}
+              <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLogo(f); }} />
+            </label>
+            {logo ? (
+              <button type="button" className="btn-ghost btn-sm text-rose-600" onClick={() => setLogo('')}>
+                <Trash2 size={14} /> Remove
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Trading name *">
           <input className="input" value={f.name} onChange={set('name')} />

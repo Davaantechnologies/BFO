@@ -218,7 +218,8 @@ export default async function AccountingPage({
             <h2 className="mb-4 flex items-center gap-2 text-sm font-bold text-ink-800">
               <Landmark size={15} className="text-brand-600" /> Statement
             </h2>
-            <table className="w-full">
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[420px]">
               <tbody>
                 <tr className="border-b border-ink-200">
                   <td className="py-2 text-xs font-bold uppercase tracking-wide text-ink-500" colSpan={2}>Income</td>
@@ -256,6 +257,7 @@ export default async function AccountingPage({
                 </tr>
               </tbody>
             </table>
+            </div>
           </Card>
           <div className="space-y-5">
             <Card className="p-5">

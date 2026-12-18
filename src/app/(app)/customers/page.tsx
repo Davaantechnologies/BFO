@@ -4,7 +4,7 @@ import { getAuth, resolveOrgId } from '@/lib/auth';
 import { ensureSeeded } from '@/lib/bootstrap';
 import { money } from '@/lib/format';
 import { PageHeader, EmptyState, Badge } from '@/components/ui';
-import { Users, Plus, Search } from 'lucide-react';
+import { Users, Plus, Search, Phone, MessageCircle } from 'lucide-react';
 import PartyForm from '@/components/party-form';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +28,8 @@ export default async function CustomersPage({
           .prepare(
             `SELECT c.*,
               (SELECT COALESCE(SUM(total - amount_paid),0) FROM invoices WHERE customer_id = c.id AND status IN ('SENT','PARTIAL')) AS balance,
-              (SELECT COUNT(*) FROM invoices WHERE customer_id = c.id) AS invoice_count
+              (SELECT COUNT(*) FROM invoices WHERE customer_id = c.id) AS invoice_count,
+              (SELECT MAX(issue_date) FROM invoices WHERE customer_id = c.id) AS last_invoice
              FROM customers c WHERE c.org_id = ? AND (c.name LIKE ? OR c.gstin LIKE ? OR c.phone LIKE ?)
              ORDER BY c.name`,
           )
@@ -37,7 +38,8 @@ export default async function CustomersPage({
           .prepare(
             `SELECT c.*,
               (SELECT COALESCE(SUM(total - amount_paid),0) FROM invoices WHERE customer_id = c.id AND status IN ('SENT','PARTIAL')) AS balance,
-              (SELECT COUNT(*) FROM invoices WHERE customer_id = c.id) AS invoice_count
+              (SELECT COUNT(*) FROM invoices WHERE customer_id = c.id) AS invoice_count,
+              (SELECT MAX(issue_date) FROM invoices WHERE customer_id = c.id) AS last_invoice
              FROM customers c WHERE c.org_id = ? ORDER BY c.name`,
           )
           .all(orgId)
@@ -59,30 +61,92 @@ export default async function CustomersPage({
       </form>
 
       {rows.length ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {rows.map((c) => (
-            <Link key={c.id} href={`/customers/${c.id}`} className="card p-4 hover:shadow-pop transition-shadow">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="truncate font-semibold text-ink-900">{c.name}</p>
-                  <p className="font-mono text-[11px] text-ink-400">{c.gstin || 'Unregistered'}</p>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {rows.map((c, i) => {
+            const initials = c.name
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((w: string) => w[0]?.toUpperCase() || '')
+              .join('');
+            const avatars = [
+              'bg-brand-100 text-brand-700',
+              'bg-indigo-100 text-indigo-700',
+              'bg-emerald-100 text-emerald-700',
+              'bg-amber-100 text-amber-700',
+              'bg-rose-100 text-rose-700',
+            ];
+            const avatar = avatars[i % avatars.length];
+            const digits = String(c.phone || '').replace(/\D/g, '');
+            const wa = digits.length >= 10 ? `https://wa.me/${digits.length === 10 ? '91' : ''}${digits.slice(-10)}` : null;
+            const gstValid = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(c.gstin || '');
+            return (
+              <div key={c.id} className="card flex flex-col p-4 transition-shadow hover:shadow-pop">
+                <div className="flex items-start gap-3">
+                  <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-black ${avatar}`}>
+                    {initials}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <Link href={`/customers/${c.id}`} className="block truncate font-semibold text-ink-900 hover:text-brand-700">
+                      {c.name}
+                    </Link>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      {c.gstin ? (
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                            gstValid ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'
+                          }`}
+                          title={gstValid ? 'Valid GSTIN format' : 'GSTIN format looks invalid'}
+                        >
+                          {gstValid ? 'GST' : 'GST ?'} {c.gstin}
+                        </span>
+                      ) : (
+                        <span className="rounded bg-ink-100 px-1.5 py-0.5 text-[10px] font-bold text-ink-500">B2C · Unregistered</span>
+                      )}
+                      {Number(c.balance) > 0 ? <Badge tone="amber">Due</Badge> : <Badge tone="green">Settled</Badge>}
+                    </div>
+                  </div>
                 </div>
-                {Number(c.balance) > 0 ? <Badge tone="amber">Due</Badge> : <Badge tone="green">Settled</Badge>}
+
+                <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-lg bg-ink-50 px-2.5 py-1.5">
+                    <p className="text-[9px] font-bold uppercase tracking-widest text-ink-400">Invoices</p>
+                    <p className="font-bold text-ink-800">
+                      {c.invoice_count}
+                      <span className="ml-1 font-normal text-ink-400">
+                        {c.last_invoice ? `· last ${c.last_invoice}` : '· none'}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-ink-50 px-2.5 py-1.5 text-right">
+                    <p className="text-[9px] font-bold uppercase tracking-widest text-ink-400">Balance</p>
+                    <p className={`font-bold tabular-nums ${Number(c.balance) > 0 ? 'text-amber-600' : 'text-ink-500'}`}>
+                      {money(c.balance)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center gap-1.5 border-t border-ink-100 pt-2.5">
+                  {c.phone ? (
+                    <a
+                      href={`tel:${c.phone}`}
+                      className="btn-ghost btn-sm"
+                      title={`Call ${c.phone}`}
+                    >
+                      <Phone size={13} /> Call
+                    </a>
+                  ) : null}
+                  {wa ? (
+                    <a href={wa} target="_blank" rel="noreferrer" className="btn-ghost btn-sm text-emerald-700" title="WhatsApp">
+                      <MessageCircle size={13} /> Chat
+                    </a>
+                  ) : null}
+                  <Link href={`/pos?customer=${c.id}`} className="btn-primary btn-sm ml-auto" title="Start a POS bill for this customer">
+                    <Plus size={13} /> New bill
+                  </Link>
+                </div>
               </div>
-              <div className="mt-3 flex items-end justify-between text-xs">
-                <div className="text-ink-500">
-                  <p>{c.state_name} ({c.state_code})</p>
-                  <p>{c.invoice_count} invoice{c.invoice_count === 1 ? '' : 's'}</p>
-                </div>
-                <div className="text-right">
-                  <p className="text-[10px] uppercase tracking-wide text-ink-400">Balance</p>
-                  <p className={`text-sm font-bold tabular-nums ${Number(c.balance) > 0 ? 'text-amber-600' : 'text-ink-400'}`}>
-                    {money(c.balance)}
-                  </p>
-                </div>
-              </div>
-            </Link>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <EmptyState

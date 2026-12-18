@@ -7,7 +7,7 @@ import { money, fmtDate } from '@/lib/format';
 import { effectiveStatus, STATE_CODES } from '@/lib/gst';
 import { PageHeader, Card, StatusBadge, Badge } from '@/components/ui';
 import PartyForm from '@/components/party-form';
-import { ArrowLeft, Mail, Phone, MapPin, ReceiptText } from 'lucide-react';
+import { ArrowLeft, Mail, Phone, MapPin, ReceiptText, MessageCircle, User } from 'lucide-react';
 import { plain } from '@/lib/plain';
 
 export const dynamic = 'force-dynamic';
@@ -122,22 +122,84 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
 
         <div className="space-y-5">
           <Card className="p-5">
-            <h3 className="text-sm font-bold text-ink-800">Contact</h3>
-            <ul className="mt-3 space-y-2.5 text-sm text-ink-600">
-              {c.address ? (
-                <li className="flex items-start gap-2"><MapPin size={14} className="mt-0.5 shrink-0 text-ink-400" /> {c.address}</li>
-              ) : null}
-              {c.email ? (
-                <li className="flex items-center gap-2"><Mail size={14} className="shrink-0 text-ink-400" /> {c.email}</li>
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-black text-brand-700">
+                {c.name.split(/\s+/).slice(0, 2).map((w: string) => w[0]?.toUpperCase() || '').join('')}
+              </span>
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-ink-800">{c.contact || c.name}</h3>
+                <p className="truncate text-[11px] text-ink-500">Profile & contact</p>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {c.phone ? (
+                <a href={`tel:${c.phone}`} className="btn-ghost btn-sm"><Phone size={13} /> Call</a>
               ) : null}
               {c.phone ? (
-                <li className="flex items-center gap-2"><Phone size={14} className="shrink-0 text-ink-400" /> {c.phone}</li>
+                <a
+                  href={`https://wa.me/${String(c.phone).replace(/\D/g, '').length === 10 ? '91' : ''}${String(c.phone).replace(/\D/g, '').slice(-10)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-ghost btn-sm text-emerald-700"
+                >
+                  <MessageCircle size={13} /> WhatsApp
+                </a>
+              ) : null}
+              {c.email ? (
+                <a href={`mailto:${c.email}`} className="btn-ghost btn-sm"><Mail size={13} /> Email</a>
+              ) : null}
+            </div>
+
+            <ul className="mt-3 space-y-2 text-sm text-ink-600">
+              {c.gstin ? (
+                <li className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-ink-500">GSTIN</span>
+                  <span className="font-mono text-xs font-bold text-ink-800">{c.gstin}</span>
+                </li>
+              ) : (
+                <li className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-ink-500">GSTIN</span>
+                  <Badge tone="amber">Unregistered (B2C)</Badge>
+                </li>
+              )}
+              {c.pan ? (
+                <li className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-ink-500">PAN</span>
+                  <span className="font-mono text-xs font-bold text-ink-800">{c.pan}</span>
+                </li>
+              ) : null}
+              <li className="flex items-center justify-between gap-2">
+                <span className="text-xs text-ink-500">State</span>
+                <span className="text-xs font-semibold text-ink-800">{STATE_CODES[c.state_code] || c.state_name} ({c.state_code})</span>
+              </li>
+              {c.address ? (
+                <li className="flex items-start gap-2 text-xs"><MapPin size={13} className="mt-0.5 shrink-0 text-ink-400" /> <span className="whitespace-pre-line">{c.address}</span></li>
+              ) : null}
+              {c.email ? (
+                <li className="flex items-center gap-2 text-xs"><Mail size={13} className="shrink-0 text-ink-400" /> {c.email}</li>
+              ) : null}
+              {c.phone ? (
+                <li className="flex items-center gap-2 text-xs"><Phone size={13} className="shrink-0 text-ink-400" /> {c.phone}</li>
+              ) : null}
+              {c.contact ? (
+                <li className="flex items-center gap-2 text-xs"><User size={13} className="shrink-0 text-ink-400" /> {c.contact}</li>
               ) : null}
               <li className="flex items-center justify-between rounded-lg bg-ink-50 px-3 py-2">
                 <span className="text-xs text-ink-500">Credit terms</span>
                 <Badge tone="indigo">{c.credit_days} days</Badge>
               </li>
+              <li className="flex items-center justify-between rounded-lg bg-ink-50 px-3 py-2">
+                <span className="text-xs text-ink-500">Opening balance</span>
+                <span className="text-xs font-bold tabular-nums text-ink-800">{money(c.opening_balance)}</span>
+              </li>
             </ul>
+
+            {c.notes ? (
+              <p className="mt-3 rounded-lg border border-dashed border-ink-200 p-3 text-xs italic text-ink-500">
+                “{c.notes}”
+              </p>
+            ) : null}
           </Card>
 
           <Card className="p-5">

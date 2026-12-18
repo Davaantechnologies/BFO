@@ -204,7 +204,7 @@ export function TaskBoard({ tasks: initial, canManage }: { tasks: Task[]; canMan
           <Field label="Description">
             <textarea className="input" rows={3} value={f.description} onChange={(e) => setF((s) => ({ ...s, description: e.target.value }))} />
           </Field>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <Field label="Type">
               <select className="input" value={f.kind} onChange={(e) => setF((s) => ({ ...s, kind: e.target.value }))}>
                 {KINDS.map((k) => (

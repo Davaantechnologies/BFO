@@ -19,6 +19,17 @@ export async function PATCH(req: Request) {
   if (gstin && !isValidGstin(gstin)) return err('GSTIN format is invalid', 422);
   const stateCode = gstin ? gstin.slice(0, 2) : b.state_code;
 
+  if (b.logo_url !== undefined || b.receipt_theme !== undefined || b.receipt_config !== undefined) {
+    const logo = b.logo_url !== undefined ? (b.logo_url ? String(b.logo_url).slice(0, 900_000) : '') : undefined;
+    const theme = b.receipt_theme !== undefined ? String(b.receipt_theme).toLowerCase().slice(0, 24) : undefined;
+    const config = b.receipt_config !== undefined ? (b.receipt_config ? JSON.stringify(b.receipt_config).slice(0, 900_000) : null) : undefined;
+    db.prepare(
+      `UPDATE organizations SET logo_url = COALESCE(?, logo_url), receipt_theme = COALESCE(?, receipt_theme), receipt_config = COALESCE(?, receipt_config) WHERE id = ?`,
+    ).run(logo ?? null, theme ?? null, config ?? null, ctx.orgId);
+    writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'RECEIPT_DESIGN_UPDATED', entity: 'organization', entityId: ctx.orgId, details: { theme, hasLogo: logo !== undefined ? !!logo : undefined } });
+    return json({ ok: true });
+  }
+
   if (b.plan !== undefined) {
     const plan = normalizePlan(b.plan);
     db.prepare('UPDATE organizations SET plan = ? WHERE id = ?').run(plan, ctx.orgId);

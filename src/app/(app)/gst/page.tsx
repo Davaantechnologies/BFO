@@ -255,7 +255,8 @@ function Gstr3bView({ orgId, period, canFile }: { orgId: string; period: string;
           <h2 className="text-sm font-bold text-ink-800">3.1 · Outward supplies</h2>
           {canFile ? <FilingActions period={period} kind="GSTR3B" /> : null}
         </div>
-        <table className="w-full">
+        <div className="overflow-x-auto">
+        <table className="w-full min-w-[560px]">
           <thead>
             <tr className="border-b border-ink-200 bg-ink-50">
               <th className="th">Nature of supply</th>
@@ -282,6 +283,7 @@ function Gstr3bView({ orgId, period, canFile }: { orgId: string; period: string;
             </tr>
           </tbody>
         </table>
+        </div>
 
         <h2 className="mb-4 mt-8 text-sm font-bold text-ink-800">4 · Purchase tax recorded in books</h2>
         <table className="w-full">
