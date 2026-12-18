@@ -282,9 +282,9 @@ export default function PosPage() {
         />
       </div>
 
-      <div className="no-print grid min-h-0 gap-4 lg:grid-cols-3 lg:items-stretch">
-        {/* ===== Left: scan + gallery ===== */}
-        <section className="flex min-h-0 flex-col lg:col-span-2 lg:h-[min(68vh,680px)] lg:max-h-[680px]">
+      <div className="no-print grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(360px,1fr)] lg:items-start">
+        {/* ===== Left: scan + product gallery ===== */}
+        <section className="flex min-w-0 flex-col lg:col-span-1">
           <div className="relative shrink-0">
             <ScanLine size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-600" />
             <input
@@ -307,7 +307,9 @@ export default function PosPage() {
             ) : null}
           </div>
 
-          <div className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 pb-1">
+          {/* Let the document own vertical scrolling. A nested product scroller
+              was trapping wheel/touch input and hiding the day summary. */}
+          <div className="mt-3 min-w-0 pr-1 pb-1">
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
               {filtered.slice(0, 60).map((p) => (
                 <button
@@ -342,25 +344,28 @@ export default function PosPage() {
           </div>
         </section>
 
-        {/* ===== Right: cart ===== */}
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white lg:h-[min(68vh,680px)] lg:max-h-[680px]">
+        {/* ===== Right: current bill ===== */}
+        <section className="flex h-[min(82vh,760px)] min-h-[480px] max-h-[calc(100vh-5.5rem)] min-w-0 flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white lg:sticky lg:top-20 lg:self-start">
           <div className="flex shrink-0 items-center justify-between border-b border-ink-100 px-4 py-3">
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold text-ink-900">Current bill</h2>
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="shrink-0 text-sm font-bold text-ink-900">Current bill</h2>
               <span className="rounded-full bg-ink-50 px-2 py-0.5 text-[10px] font-bold text-ink-500 tabular-nums">
-                {cart.reduce((count, line) => count + line.qty, 0)} items
+                {cart.length} lines · {cart.reduce((count, line) => count + line.qty, 0)} units
               </span>
             </div>
             {cart.length ? (
-              <button onClick={() => setCart([])} className="text-xs font-semibold text-ink-400 hover:text-rose-600">
+              <button onClick={() => setCart([])} className="shrink-0 text-xs font-semibold text-ink-400 hover:text-rose-600">
                 Clear
               </button>
             ) : null}
           </div>
 
-          <div className="min-h-[84px] flex-1 overflow-y-auto overscroll-contain px-3 py-2">
+          {/* Cart items scroll independently only when the bill is longer than
+              the visible area. Do not contain overscroll; allow page scrolling
+              to continue when this list reaches either edge. */}
+          <div className="min-h-[140px] flex-1 overflow-y-auto px-3 py-2">
             {!cart.length ? (
-              <div className="flex min-h-[84px] flex-col items-center justify-center px-2 py-5 text-center">
+              <div className="flex min-h-[140px] flex-col items-center justify-center px-2 py-5 text-center">
                 <PackageSearch size={22} className="mb-2 text-ink-300" />
                 <p className="text-xs font-semibold text-ink-500">Your bill is empty</p>
                 <p className="mt-1 text-[11px] leading-relaxed text-ink-400">Scan a barcode or tap a product to add it here.</p>
@@ -368,18 +373,18 @@ export default function PosPage() {
             ) : (
               <ul className="space-y-2">
                 {cart.map((l) => (
-                  <li key={l.product_id} className="rounded-xl border border-ink-200 p-2.5">
-                    <div className="flex items-start justify-between gap-2">
+                  <li key={l.product_id} className="min-w-0 rounded-xl border border-ink-200 p-2.5">
+                    <div className="flex min-w-0 items-start justify-between gap-2">
                       <p className="min-w-0 flex-1 break-words text-[13px] font-semibold leading-tight text-ink-900">{l.description}</p>
                       <button
                         onClick={() => setQty(l.product_id, 0)}
                         aria-label={`Remove ${l.description}`}
-                        className="rounded p-1 text-ink-300 hover:bg-rose-50 hover:text-rose-600"
+                        className="shrink-0 rounded p-1 text-ink-300 hover:bg-rose-50 hover:text-rose-600"
                       >
                         <Trash2 size={13} />
                       </button>
                     </div>
-                    <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
+                    <div className="mt-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
                       <div className="flex shrink-0 items-center rounded-lg border border-ink-200">
                         <button onClick={() => setQty(l.product_id, l.qty - 1)} aria-label={`Decrease ${l.description} quantity`} className="px-2 py-1.5 text-ink-500 hover:text-brand-700">
                           <Minus size={13} />
@@ -395,16 +400,21 @@ export default function PosPage() {
                           <Plus size={13} />
                         </button>
                       </div>
-                      <span className="text-[11px] text-ink-400">×₹</span>
-                      <input
-                        aria-label={`Unit price for ${l.description}`}
-                        type="number"
-                        min="0"
-                        className="w-[72px] rounded-lg border border-ink-200 px-2 py-1.5 text-xs font-bold tabular-nums outline-none focus:border-brand-400"
-                        value={l.unit_price}
-                        onChange={(e) => setPrice(l.product_id, Number(e.target.value) || 0)}
-                      />
-                      <span className="ml-auto text-sm font-extrabold tabular-nums text-ink-900">{money(l.qty * l.unit_price)}</span>
+                      <div className="flex min-w-0 items-center justify-end gap-2">
+                        <label className="shrink-0 text-[10px] text-ink-400" htmlFor={`price-${l.product_id}`}>Rate</label>
+                        <input
+                          id={`price-${l.product_id}`}
+                          aria-label={`Unit price for ${l.description}`}
+                          type="number"
+                          min="0"
+                          className="w-[76px] min-w-0 shrink-0 rounded-lg border border-ink-200 px-2 py-1.5 text-xs font-bold tabular-nums outline-none focus:border-brand-400"
+                          value={l.unit_price}
+                          onChange={(e) => setPrice(l.product_id, Number(e.target.value) || 0)}
+                        />
+                        <span className="min-w-[78px] text-right text-sm font-extrabold tabular-nums text-ink-900">
+                          {money(l.qty * l.unit_price)}
+                        </span>
+                      </div>
                     </div>
                     {l.stock > 0 && l.qty > l.stock ? (
                       <p className="mt-1 text-[10px] font-semibold text-rose-600">Only {l.stock} in stock</p>
@@ -415,7 +425,7 @@ export default function PosPage() {
             )}
           </div>
 
-          {/* Compact, fixed checkout area. Cart lines scroll above it. */}
+          {/* Fixed checkout area; cart line items scroll above it. */}
           <div className="shrink-0 border-t border-ink-100 bg-white p-3 sm:p-4">
             <label className="block">
               <span className="label">Customer</span>
