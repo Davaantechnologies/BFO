@@ -321,7 +321,7 @@ export default function PosPage() {
   const receiptInv = receipt?.invoice;
 
   return (
-    <div className="flex min-h-0 flex-col lg:h-[calc(100vh-7.5rem)]">
+    <div className="flex min-h-0 flex-col gap-4">
       <div className="no-print shrink-0">
         <PageHeader
           title="POS Billing"
@@ -334,9 +334,9 @@ export default function PosPage() {
         />
       </div>
 
-      <div className="no-print grid min-h-0 flex-1 gap-4 lg:grid-cols-5">
-        {/* ===== Left: scan + gallery ===== */}
-        <div className="flex min-h-0 flex-col lg:col-span-3">
+      <div className="no-print grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(360px,1fr)] lg:items-start">
+        {/* ===== Left: scan + product gallery ===== */}
+        <section className="flex min-w-0 flex-col lg:col-span-1">
           <div className="relative shrink-0">
             <ScanLine size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-600" />
             <input
@@ -351,6 +351,7 @@ export default function PosPage() {
             {query ? (
               <button
                 onClick={() => setQuery('')}
+                aria-label="Clear product search"
                 className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-ink-400 hover:bg-ink-100"
               >
                 <X size={15} />
@@ -358,15 +359,18 @@ export default function PosPage() {
             ) : null}
           </div>
 
-          <div className="mt-3 min-h-0 max-h-[50vh] flex-1 overflow-y-auto pr-1 lg:max-h-none">
+          {/* Let the document own vertical scrolling. A nested product scroller
+              was trapping wheel/touch input and hiding the day summary. */}
+          <div className="mt-3 min-w-0 pr-1 pb-1">
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
               {filtered.slice(0, 60).map((p) => (
                 <button
                   key={p.id}
                   onClick={() => addProduct(p)}
-                  className="group flex flex-col rounded-xl border border-ink-200 bg-white p-3 text-left transition-all hover:border-brand-400 hover:shadow-card active:scale-[0.98]"
+                  aria-label={`Add ${p.name} to bill`}
+                  className="group flex min-w-0 flex-col rounded-xl border border-ink-200 bg-white p-3 text-left transition-all hover:border-brand-400 hover:shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 active:scale-[0.98]"
                 >
-                  <div className="mb-2 flex h-14 w-14 items-center justify-center overflow-hidden rounded-lg bg-ink-100">
+                  <div className="mb-2 flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-ink-100">
                     {p.image_url ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={p.image_url} alt="" className="h-full w-full object-cover" />
@@ -374,12 +378,10 @@ export default function PosPage() {
                       <PackageSearch size={20} className="text-ink-400" />
                     )}
                   </div>
-                  <p className="line-clamp-2 text-[13px] font-semibold leading-tight text-ink-900">{p.name}</p>
-                  <div className="mt-1 flex items-center justify-between">
-                    <span className="text-sm font-extrabold tabular-nums text-brand-700">{money(p.sale_price)}</span>
-                    <span
-                      className={`text-[10px] font-bold ${Number(p.stock) <= 0 ? 'text-rose-600' : 'text-ink-400'}`}
-                    >
+                  <p className="line-clamp-2 min-h-8 break-words text-[13px] font-semibold leading-4 text-ink-900">{p.name}</p>
+                  <div className="mt-2 flex min-w-0 items-end justify-between gap-2">
+                    <span className="min-w-0 truncate text-sm font-extrabold tabular-nums text-brand-700">{money(p.sale_price)}</span>
+                    <span className={`shrink-0 text-[10px] font-bold ${Number(p.stock) <= 0 ? 'text-rose-600' : 'text-ink-400'}`}>
                       {Number(p.stock) <= 0 ? 'OUT' : `${p.stock} left`}
                     </span>
                   </div>
@@ -392,34 +394,39 @@ export default function PosPage() {
               ) : null}
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* ===== Right: cart ===== */}
-        <div className="flex min-h-0 flex-col rounded-2xl border border-ink-200 bg-white">
-          <div className="flex items-center justify-between gap-2 border-b border-ink-100 px-4 py-3">
-            <div className="flex gap-1 rounded-lg bg-ink-100 p-1">
-              <button
-                onClick={() => setTab('bill')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${tab === 'bill' ? 'bg-white text-ink-900 shadow-card' : 'text-ink-500 hover:text-ink-700'}`}
-              >
-                Current bill{cart.length ? ` (${cart.length})` : ''}
-              </button>
-              <button
-                onClick={() => setTab('recent')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${tab === 'recent' ? 'bg-white text-ink-900 shadow-card' : 'text-ink-500 hover:text-ink-700'}`}
-              >
-                Recent bills
-              </button>
+          {/* ===== Right: current bill ===== */}
+        <section className="flex h-[min(82vh,760px)] min-h-[480px] max-h-[calc(100vh-5.5rem)] min-w-0 flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white lg:sticky lg:top-20 lg:self-start">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink-100 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="flex gap-1 rounded-lg bg-ink-100 p-1">
+                <button
+                  onClick={() => setTab('bill')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${tab === 'bill' ? 'bg-white text-ink-900 shadow-card' : 'text-ink-500 hover:text-ink-700'}`}
+                >
+                  Current bill{cart.length ? ` (${cart.length})` : ''}
+                </button>
+                <button
+                  onClick={() => setTab('recent')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${tab === 'recent' ? 'bg-white text-ink-900 shadow-card' : 'text-ink-500 hover:text-ink-700'}`}
+                >
+                  Recent bills
+                </button>
+              </div>
+              <span className="hidden shrink-0 rounded-full bg-ink-50 px-2 py-0.5 text-[10px] font-bold text-ink-500 tabular-nums sm:inline">
+                {cart.length} lines · {cart.reduce((count, line) => count + line.qty, 0)} units
+              </span>
             </div>
             {tab === 'bill' && cart.length ? (
-              <button onClick={() => { setCart([]); setBillDisc(0); }} className="text-xs font-semibold text-ink-400 hover:text-rose-600">
+              <button onClick={() => { setCart([]); setBillDisc(0); }} className="shrink-0 text-xs font-semibold text-ink-400 hover:text-rose-600">
                 Clear
               </button>
             ) : null}
           </div>
 
-          {tab === 'recent' ? (
-            <div className="min-h-0 max-h-[55vh] flex-1 overflow-y-auto px-3 py-2 lg:max-h-none">
+{tab === 'recent' ? (
+            <div className="flex-1 overflow-y-auto px-3 py-2">
               {recentLoading ? (
                 <p className="px-2 py-8 text-center text-xs text-ink-400">Loading recent bills…</p>
               ) : !recent.length ? (
@@ -459,51 +466,61 @@ export default function PosPage() {
               <p className="px-1 py-2 text-center text-[10px] text-ink-400">Latest 30 bills · tap to open the full invoice</p>
             </div>
           ) : (
-          <div className="min-h-0 max-h-[55vh] flex-1 overflow-y-auto px-3 py-2 lg:max-h-none">
+          <div className="min-h-[140px] flex-1 overflow-y-auto px-3 py-2">
+            {/* Cart items scroll independently only when the bill is longer than
+                the visible area. Do not contain overscroll; allow page scrolling
+                to continue when this list reaches either edge. */}
             {!cart.length ? (
-              <p className="px-2 py-8 text-center text-xs leading-relaxed text-ink-400">
-                Scan or tap products to start a bill.
-                <br />
-                The bill stays visible while you add items.
-              </p>
+              <div className="flex min-h-[140px] flex-col items-center justify-center px-2 py-5 text-center">
+                <PackageSearch size={22} className="mb-2 text-ink-300" />
+                <p className="text-xs font-semibold text-ink-500">Your bill is empty</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-ink-400">Scan a barcode or tap a product to add it here.</p>
+              </div>
             ) : (
               <ul className="space-y-2">
                 {cart.map((l) => (
-                  <li key={l.product_id} className="rounded-xl border border-ink-200 p-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="min-w-0 flex-1 text-[13px] font-semibold leading-tight text-ink-900">{l.description}</p>
+                  <li key={l.product_id} className="min-w-0 rounded-xl border border-ink-200 p-2.5">
+                    <div className="flex min-w-0 items-start justify-between gap-2">
+                      <p className="min-w-0 flex-1 break-words text-[13px] font-semibold leading-tight text-ink-900">{l.description}</p>
                       <button
                         onClick={() => setQty(l.product_id, 0)}
-                        className="rounded p-1 text-ink-300 hover:bg-rose-50 hover:text-rose-600"
+                        aria-label={`Remove ${l.description}`}
+                        className="shrink-0 rounded p-1 text-ink-300 hover:bg-rose-50 hover:text-rose-600"
                       >
                         <Trash2 size={13} />
                       </button>
                     </div>
-                    <div className="mt-2 flex items-center gap-2">
-                      <div className="flex items-center rounded-lg border border-ink-200">
-                        <button onClick={() => setQty(l.product_id, l.qty - 1)} className="px-2 py-1.5 text-ink-500 hover:text-brand-700">
+                    <div className="mt-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
+                      <div className="flex shrink-0 items-center rounded-lg border border-ink-200">
+                        <button onClick={() => setQty(l.product_id, l.qty - 1)} aria-label={`Decrease ${l.description} quantity`} className="px-2 py-1.5 text-ink-500 hover:text-brand-700">
                           <Minus size={13} />
                         </button>
                         <input
-                          className="w-10 border-x border-ink-200 py-1.5 text-center text-xs font-bold tabular-nums outline-none"
+                          aria-label={`Quantity for ${l.description}`}
+                          inputMode="numeric"
+                          className="w-9 border-x border-ink-200 py-1.5 text-center text-xs font-bold tabular-nums outline-none"
                           value={l.qty}
                           onChange={(e) => setQty(l.product_id, Math.max(0, Number(e.target.value) || 0))}
                         />
-                        <button onClick={() => setQty(l.product_id, l.qty + 1)} className="px-2 py-1.5 text-ink-500 hover:text-brand-700">
+                        <button onClick={() => setQty(l.product_id, l.qty + 1)} aria-label={`Increase ${l.description} quantity`} className="px-2 py-1.5 text-ink-500 hover:text-brand-700">
                           <Plus size={13} />
                         </button>
                       </div>
-                      <span className="text-[11px] text-ink-400">×₹</span>
-                      <input
-                        type="number"
-                        min="0"
-                        className="w-20 rounded-lg border border-ink-200 px-2 py-1.5 text-xs font-bold tabular-nums outline-none focus:border-brand-400"
-                        value={l.unit_price}
-                        onChange={(e) => setPrice(l.product_id, Number(e.target.value) || 0)}
-                      />
-                      <span className="ml-auto text-sm font-extrabold tabular-nums text-ink-900">
-                        {money(Math.round(l.qty * l.unit_price * (1 - (l.discount_pct || 0) / 100) * 100) / 100)}
-                      </span>
+                      <div className="flex min-w-0 items-center justify-end gap-2">
+                        <label className="shrink-0 text-[10px] text-ink-400" htmlFor={`price-${l.product_id}`}>Rate</label>
+                        <input
+                          id={`price-${l.product_id}`}
+                          aria-label={`Unit price for ${l.description}`}
+                          type="number"
+                          min="0"
+                          className="w-[76px] min-w-0 shrink-0 rounded-lg border border-ink-200 px-2 py-1.5 text-xs font-bold tabular-nums outline-none focus:border-brand-400"
+                          value={l.unit_price}
+                          onChange={(e) => setPrice(l.product_id, Number(e.target.value) || 0)}
+                        />
+                        <span className="min-w-[78px] text-right text-sm font-extrabold tabular-nums text-ink-900">
+                          {money(Math.round(l.qty * l.unit_price * (1 - (l.discount_pct || 0) / 100) * 100) / 100)}
+                        </span>
+                      </div>
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-2">
                       <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-ink-400">
@@ -545,28 +562,28 @@ export default function PosPage() {
           </div>
           )}
 
-          {/* Cart footer */}
-          <div className="shrink-0 border-t border-ink-100 p-4">
+          {/* Fixed checkout area; cart line items scroll above it. */}
+          <div className="shrink-0 border-t border-ink-100 bg-white p-3 sm:p-4">
             <label className="block">
               <span className="label">Customer</span>
               <select className="input py-2" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
                 <option value="">Walk-in Customer</option>
                 {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
+                  <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
               </select>
             </label>
 
-            <div className="mt-3">
+            <div className="mt-2.5">
               <span className="label">Tender</span>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-5 gap-1.5">
                 {PAY_MODES.map((m) => (
                   <button
                     key={m}
+                    type="button"
+                    aria-pressed={paymentMode === m}
                     onClick={() => setPaymentMode(m)}
-                    className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+                    className={`min-w-0 rounded-lg px-1.5 py-2 text-[10px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 ${
                       paymentMode === m
                         ? 'bg-brand-600 text-ink-900'
                         : 'border border-ink-200 bg-white text-ink-600 hover:bg-ink-50'
@@ -578,7 +595,7 @@ export default function PosPage() {
               </div>
             </div>
 
-            <label className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-brand-50 px-3 py-2">
+<label className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-brand-50 px-3 py-2">
               <span className="text-[11px] font-bold uppercase tracking-wide text-brand-700">Bill discount %</span>
               <input
                 type="number"
@@ -590,19 +607,16 @@ export default function PosPage() {
               />
             </label>
 
-            <dl className="mt-3 space-y-1 text-xs">
+            <dl className="mt-2.5 space-y-1 text-xs">
               <div className="flex justify-between text-ink-500">
-                <dt>Subtotal (taxable)</dt>
-                <dd className="tabular-nums">{money(totals.subtotal)}</dd>
+                <dt>Subtotal (taxable)</dt><dd className="tabular-nums">{money(totals.subtotal)}</dd>
               </div>
               <div className="flex justify-between text-ink-500">
-                <dt>GST (CGST+SGST / IGST)</dt>
-                <dd className="tabular-nums">{money(totals.tax)}</dd>
+                <dt>GST (CGST+SGST / IGST)</dt><dd className="tabular-nums">{money(totals.tax)}</dd>
               </div>
               {totals.roundOff !== 0 ? (
                 <div className="flex justify-between text-ink-500">
-                  <dt>Round-off</dt>
-                  <dd className="tabular-nums">{money(totals.roundOff)}</dd>
+                  <dt>Round-off</dt><dd className="tabular-nums">{money(totals.roundOff)}</dd>
                 </div>
               ) : null}
               {totals.lineDisc > 0 ? (
@@ -618,59 +632,66 @@ export default function PosPage() {
                 </div>
               ) : null}
               <div className="flex justify-between border-t border-dashed border-ink-200 pt-1.5 text-sm font-extrabold text-ink-900">
-                <dt>Total</dt>
-                <dd className="tabular-nums">{money(totals.total)}</dd>
+                <dt>Total</dt><dd className="tabular-nums">{money(totals.total)}</dd>
               </div>
             </dl>
 
-            <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
-              <button className="btn-primary py-3 text-base" disabled={busy || !cart.length} onClick={charge}>
-                {busy ? <Loader2 size={18} className="animate-spin" /> : <ReceiptIcon size={18} />}
-                Charge {money(totals.total)}
+            <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_44px] gap-2">
+              <button
+                type="button"
+                className="btn-primary min-h-11 min-w-0 justify-center py-2.5 text-sm"
+                disabled={busy || !cart.length}
+                onClick={charge}
+              >
+                {busy ? <Loader2 size={17} className="animate-spin" /> : <ReceiptIcon size={17} />}
+                <span className="truncate">{busy ? 'Processing…' : `Charge ${money(totals.total)}`}</span>
               </button>
               <button
-                className="btn-secondary"
+                type="button"
+                className="btn-secondary min-h-11 min-w-11 justify-center px-0"
                 disabled={busy || !cart.length}
                 onClick={holdBill}
                 title="Save as server-side draft"
+                aria-label="Hold bill as draft"
               >
                 <PauseCircle size={16} />
               </button>
             </div>
-            <p className="mt-2 text-center text-[10px] text-ink-400">
+            <p className="mt-1.5 text-center text-[10px] text-ink-400">
               {paymentMode === 'CREDIT' ? 'Credit sale — payment recorded later' : `Pay now via ${paymentMode} · server-confirmed`}
             </p>
           </div>
-        </div>
+        </section>
       </div>
 
-      {/* ===== Day summary (Z-report) — printable when no receipt is open ===== */}
+      {/* ===== Day summary ===== */}
       {!receipt ? (
-        <div className={`mt-4 shrink-0 ${z ? 'print-area' : 'no-print'}`}>
-          <div className="rounded-2xl border border-ink-200 bg-white p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className={`no-print rounded-2xl border border-ink-200 bg-white p-3 sm:p-4 ${z ? 'print-area' : ''}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
               <h2 className="text-sm font-bold text-ink-900">Day summary · {z?.date || todayISO()}</h2>
-              <button className="btn-secondary btn-sm" onClick={() => window.print()}>
-                <Printer size={13} /> Print Z-report
-              </button>
+              <p className="mt-0.5 text-[11px] text-ink-400">Live totals from server-confirmed activity</p>
             </div>
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
-              {[
-                ['Sales', `${z?.sales.count || 0} bills`, money(z?.sales.total || 0)],
-                ['Receipts in', `${(z?.receipts || []).length} modes`, money((z?.receipts || []).reduce((s, r) => s + r.total, 0))],
-                ['Expenses', `${z?.expenses.count || 0} entries`, money(z?.expenses.total || 0)],
-                ['Purchases', `${z?.purchases.count || 0} bills`, money(z?.purchases.total || 0)],
-                ['GST collected', 'output tax', money(z?.sales.tax || 0)],
-              ].map(([label, sub, val]) => (
-                <div key={label} className="rounded-xl bg-ink-50 px-3 py-2">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-ink-400">{label}</p>
-                  <p className="mt-0.5 text-sm font-extrabold tabular-nums text-ink-900">{val}</p>
-                  <p className="text-[10px] text-ink-400">{sub}</p>
-                </div>
-              ))}
-            </div>
+            <button className="btn-secondary btn-sm" onClick={() => window.print()}>
+              <Printer size={13} /> Print Z-report
+            </button>
           </div>
-        </div>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {[
+              ['Sales', `${z?.sales.count || 0} bills`, money(z?.sales.total || 0)],
+              ['Receipts in', `${(z?.receipts || []).length} modes`, money((z?.receipts || []).reduce((s, r) => s + r.total, 0))],
+              ['Expenses', `${z?.expenses.count || 0} entries`, money(z?.expenses.total || 0)],
+              ['Purchases', `${z?.purchases.count || 0} bills`, money(z?.purchases.total || 0)],
+              ['GST collected', 'output tax', money(z?.sales.tax || 0)],
+            ].map(([label, sub, val]) => (
+              <div key={label} className="min-w-0 rounded-xl bg-ink-50 px-3 py-2">
+                <p className="truncate text-[10px] font-bold uppercase tracking-widest text-ink-400">{label}</p>
+                <p className="mt-0.5 truncate text-sm font-extrabold tabular-nums text-ink-900">{val}</p>
+                <p className="truncate text-[10px] text-ink-400">{sub}</p>
+              </div>
+            ))}
+          </div>
+        </section>
       ) : null}
 
       {/* ===== Receipt overlay (server-confirmed bill) ===== */}
