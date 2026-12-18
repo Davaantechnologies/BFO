@@ -3,8 +3,10 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { NotificationBell } from '@/components/notification-bell';
+import { SearchPalette } from '@/components/search-palette';
+import { ShortcutsManager } from '@/components/shortcuts-manager';
 import { usePathname, useRouter } from 'next/navigation';
-import { Wallet, Bot,
+import { Search, Keyboard, Palette, Wallet, Bot,
   LayoutDashboard, ReceiptText, ShoppingCart, Package, Boxes, Users, Truck,
   Calculator, Landmark, Sparkles, Briefcase, ShieldCheck, Settings, LogOut,
   Menu, X, ChevronDown, Building2, UserRound, FileText, ScanLine, BookOpenCheck,
@@ -37,8 +39,8 @@ const NAV: Array<{
   {
     section: 'Business',
     items: [
-      { href: '/pos', label: 'POS Billing', icon: ScanLine },
       { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { href: '/pos', label: 'POS Billing', icon: ScanLine },
       { href: '/invoices', label: 'Invoices', icon: ReceiptText, match: (p) => p.startsWith('/invoices') },
       { href: '/purchases', label: 'Purchases', icon: ShoppingCart, match: (p) => p.startsWith('/purchases') },
       { href: '/products', label: 'Products', icon: Package, match: (p) => p.startsWith('/products') },
@@ -54,6 +56,7 @@ const NAV: Array<{
       { href: '/gst', label: 'GST & Compliance', icon: Landmark, match: (p) => p.startsWith('/gst'), roles: ['OWNER', 'MANAGER', 'ACCOUNTANT'] },
       { href: '/insights', label: 'AI Insights', icon: Sparkles },
       { href: '/expenses', label: 'Expenses', icon: Wallet },
+      { href: '/invoice-design', label: 'Invoice design', icon: Palette },
       { href: '/assistant', label: 'AI Assistant', icon: Bot },
     ],
   },
@@ -254,6 +257,17 @@ export function AppShell({
 
           <div className="ml-auto flex items-center gap-3">
             <NotificationBell />
+            <button
+              onClick={() => window.dispatchEvent(new Event('bfo:open-search'))}
+              className="flex items-center gap-2 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-ink-500 hover:bg-ink-50 hover:text-ink-800"
+              title="Unified search (Ctrl/⌘ + K)"
+            >
+              <Search size={15} />
+              <span className="hidden md:inline">Search</span>
+              <kbd className="hidden rounded border border-ink-200 bg-ink-50 px-1 py-0.5 text-[9px] font-bold text-ink-400 lg:inline">
+                {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘K' : 'Ctrl K'}
+              </kbd>
+            </button>
             <Link href="/purchases/ocr" className="hidden btn-secondary btn-sm md:inline-flex" title="AI capture a purchase invoice">
               <ScanLine size={14} /> OCR Capture
             </Link>
@@ -280,6 +294,12 @@ export function AppShell({
                     <Link href="/settings" onClick={() => setUserOpen(false)} className="mt-1 flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-ink-700 hover:bg-ink-50">
                       <Settings size={14} /> Workspace settings
                     </Link>
+                    <button
+                      onClick={() => { setUserOpen(false); window.dispatchEvent(new Event('bfo:open-help')); }}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm text-ink-700 hover:bg-ink-50"
+                    >
+                      <Keyboard size={14} /> Keyboard shortcuts
+                    </button>
                     <Link href="/console" onClick={() => setUserOpen(false)} className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-ink-700 hover:bg-ink-50">
                       <Briefcase size={14} /> Professional console
                     </Link>
@@ -292,6 +312,9 @@ export function AppShell({
             </div>
           </div>
         </header>
+
+        <SearchPalette />
+        <ShortcutsManager />
 
         <main className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6">{children}</main>
 

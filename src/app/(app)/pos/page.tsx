@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { PageHeader, Badge } from '@/components/ui';
+import { ReceiptDoc } from '@/components/receipt-doc';
 import { useToast } from '@/components/toast';
 import { money, todayISO } from '@/lib/format';
-import { computeLine } from '@/lib/gst';
+import { computeLine, GST_RATES } from '@/lib/gst';
 import {
   ScanLine,
   Plus,
@@ -44,6 +46,7 @@ interface CartLine {
   unit_price: number;
   qty: number;
   gst_rate: number;
+  discount_pct: number;
   hsn_code: string | null;
   unit: string;
   stock: number;
@@ -74,6 +77,10 @@ export default function PosPage() {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+  const [billDisc, setBillDisc] = useState(0); // bill-level discount %
+  const [tab, setTab] = useState<'bill' | 'recent'>('bill');
+  const [recent, setRecent] = useState<Array<Record<string, any>>>([]);
+  const [recentLoading, setRecentLoading] = useState(false);
   const [z, setZ] = useState<ZReport | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
 
@@ -95,7 +102,24 @@ export default function PosPage() {
   useEffect(() => {
     loadAll();
     scanRef.current?.focus();
+    // Deep-link from customer cards: /pos?customer=<id>
+    try {
+      const cid = new URLSearchParams(window.location.search).get('customer');
+      if (cid) setCustomerId(cid);
+    } catch { /* no-op */ }
   }, [loadAll]);
+
+  useEffect(() => {
+    if (tab !== 'recent') return;
+    let alive = true;
+    setRecentLoading(true);
+    fetch('/api/invoices?limit=30')
+      .then((r) => r.json())
+      .then((d) => { if (alive) setRecent(Array.isArray(d) ? d : d.invoices || []); })
+      .catch(() => {})
+      .finally(() => { if (alive) setRecentLoading(false); });
+    return () => { alive = false; };
+  }, [tab]);
 
   // ---------- cart ----------
   function addProduct(p: Product) {
@@ -116,6 +140,7 @@ export default function PosPage() {
           unit_price: Number(p.sale_price) || 0,
           qty: 1,
           gst_rate: Number(p.gst_rate) || 0,
+          discount_pct: 0,
           hsn_code: p.hsn_code,
           unit: p.unit || 'PCS',
           stock: Number(p.stock) || 0,
@@ -129,6 +154,14 @@ export default function PosPage() {
   }
   function setPrice(id: string, unit_price: number) {
     setCart((xs) => xs.map((l) => (l.product_id === id ? { ...l, unit_price: Math.max(0, unit_price) } : l)));
+  }
+  function setLineGst(id: string, gst_rate: number) {
+    setCart((xs) => xs.map((l) => (l.product_id === id ? { ...l, gst_rate } : l)));
+  }
+  function setLineDisc(id: string, discount_pct: number) {
+    setCart((xs) =>
+      xs.map((l) => (l.product_id === id ? { ...l, discount_pct: Math.min(100, Math.max(0, discount_pct)) } : l)),
+    );
   }
 
   // ---------- scan / search (Enter = barcode gun commit) ----------
@@ -165,24 +198,37 @@ export default function PosPage() {
     );
   }, [products, query]);
 
-  // ---------- totals (mirrors server: tax split doesn't change the total) ----------
+  // ---------- totals (mirrors server exactly: per-line disc → bill disc → round) ----------
   const totals = useMemo(() => {
+    const b = Math.min(100, Math.max(0, billDisc)) / 100;
     let subtotal = 0;
     let tax = 0;
+    let lineDisc = 0;
+    let preBillGross = 0;
     for (const l of cart) {
-      const r = computeLine({ qty: l.qty, unit_price: l.unit_price, discount_pct: 0, gst_rate: l.gst_rate }, false);
-      subtotal += r.taxable;
-      tax += r.tax;
+      const r = computeLine({ qty: l.qty, unit_price: l.unit_price, discount_pct: l.discount_pct || 0, gst_rate: l.gst_rate }, false);
+      const rawGross = Number(l.qty) * Number(l.unit_price);
+      const ld = rawGross * ((l.discount_pct || 0) / 100);
+      lineDisc += ld;
+      preBillGross += rawGross;
+      const taxable = Math.round(r.taxable * (1 - b) * 100) / 100;
+      const t = Math.round(r.tax * (1 - b) * 100) / 100;
+      subtotal += taxable;
+      tax += t;
     }
+    const billDiscAmt = Math.round(preBillGross * b * 100) / 100;
     const gross = subtotal + tax;
     const total = Math.round(gross);
     return {
       subtotal: Math.round(subtotal * 100) / 100,
       tax: Math.round(tax * 100) / 100,
+      lineDisc: Math.round(lineDisc * 100) / 100,
+      billDiscAmt,
+      discountTotal: Math.round((lineDisc + billDiscAmt) * 100) / 100,
       total,
       roundOff: Math.round((total - gross) * 100) / 100,
     };
-  }, [cart]);
+  }, [cart, billDisc]);
 
   const customer = customers.find((c) => c.id === customerId);
 
@@ -201,6 +247,7 @@ export default function PosPage() {
             qty: l.qty,
             unit_price: l.unit_price,
             gst_rate: l.gst_rate,
+            discount_pct: l.discount_pct || 0,
             hsn_code: l.hsn_code,
             unit: l.unit,
           })),
@@ -209,6 +256,7 @@ export default function PosPage() {
           status: 'SENT',
           payment_mode: paymentMode,
           pay_now: paymentMode !== 'CREDIT',
+          bill_discount_pct: billDisc || undefined,
           issue_date: todayISO(),
         }),
       });
@@ -220,6 +268,7 @@ export default function PosPage() {
       setCart([]);
       setCustomerId('');
       setQuery('');
+      setBillDisc(0);
       loadAll(); // refresh stock + day summary
       toast('success', `Bill ${data.number} confirmed by server`);
     } catch (e) {
@@ -244,12 +293,14 @@ export default function PosPage() {
             qty: l.qty,
             unit_price: l.unit_price,
             gst_rate: l.gst_rate,
+            discount_pct: l.discount_pct || 0,
             hsn_code: l.hsn_code,
             unit: l.unit,
           })),
           customer_id: customerId || null,
           customer_name: customer?.name || 'Walk-in Customer',
           status: 'DRAFT',
+          bill_discount_pct: billDisc || undefined,
           issue_date: todayISO(),
         }),
       });
@@ -258,6 +309,7 @@ export default function PosPage() {
       toast('success', `Held as draft ${data.number} — resume from Invoices`);
       setCart([]);
       setCustomerId('');
+      setBillDisc(0);
     } catch (e) {
       toast('error', (e as Error).message);
     } finally {
@@ -344,26 +396,80 @@ export default function PosPage() {
           </div>
         </section>
 
-        {/* ===== Right: current bill ===== */}
+          {/* ===== Right: current bill ===== */}
         <section className="flex h-[min(82vh,760px)] min-h-[480px] max-h-[calc(100vh-5.5rem)] min-w-0 flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white lg:sticky lg:top-20 lg:self-start">
-          <div className="flex shrink-0 items-center justify-between border-b border-ink-100 px-4 py-3">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink-100 px-4 py-3">
             <div className="flex min-w-0 items-center gap-2">
-              <h2 className="shrink-0 text-sm font-bold text-ink-900">Current bill</h2>
-              <span className="rounded-full bg-ink-50 px-2 py-0.5 text-[10px] font-bold text-ink-500 tabular-nums">
+              <div className="flex gap-1 rounded-lg bg-ink-100 p-1">
+                <button
+                  onClick={() => setTab('bill')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${tab === 'bill' ? 'bg-white text-ink-900 shadow-card' : 'text-ink-500 hover:text-ink-700'}`}
+                >
+                  Current bill{cart.length ? ` (${cart.length})` : ''}
+                </button>
+                <button
+                  onClick={() => setTab('recent')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${tab === 'recent' ? 'bg-white text-ink-900 shadow-card' : 'text-ink-500 hover:text-ink-700'}`}
+                >
+                  Recent bills
+                </button>
+              </div>
+              <span className="hidden shrink-0 rounded-full bg-ink-50 px-2 py-0.5 text-[10px] font-bold text-ink-500 tabular-nums sm:inline">
                 {cart.length} lines · {cart.reduce((count, line) => count + line.qty, 0)} units
               </span>
             </div>
-            {cart.length ? (
-              <button onClick={() => setCart([])} className="shrink-0 text-xs font-semibold text-ink-400 hover:text-rose-600">
+            {tab === 'bill' && cart.length ? (
+              <button onClick={() => { setCart([]); setBillDisc(0); }} className="shrink-0 text-xs font-semibold text-ink-400 hover:text-rose-600">
                 Clear
               </button>
             ) : null}
           </div>
 
-          {/* Cart items scroll independently only when the bill is longer than
-              the visible area. Do not contain overscroll; allow page scrolling
-              to continue when this list reaches either edge. */}
+{tab === 'recent' ? (
+            <div className="flex-1 overflow-y-auto px-3 py-2">
+              {recentLoading ? (
+                <p className="px-2 py-8 text-center text-xs text-ink-400">Loading recent bills…</p>
+              ) : !recent.length ? (
+                <p className="px-2 py-8 text-center text-xs text-ink-400">No bills recorded yet.</p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {recent.map((r) => {
+                    const st = r.effective_status || r.status;
+                    const today = r.issue_date === todayISO();
+                    return (
+                      <li key={r.id}>
+                        <Link
+                          href={`/invoices/${r.id}`}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-ink-200 px-3 py-2.5 hover:border-brand-400 hover:bg-brand-50/50"
+                        >
+                          <span className="min-w-0">
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate text-[13px] font-bold text-ink-900">{r.number}</span>
+                              {today ? <Badge tone="indigo">TODAY</Badge> : null}
+                            </span>
+                            <span className="block truncate text-[11px] text-ink-500">
+                              {r.customer_name} · {r.issue_date}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-right">
+                            <span className="block text-sm font-extrabold tabular-nums text-ink-900">{money(r.total)}</span>
+                            <Badge tone={st === 'PAID' ? 'green' : st === 'OVERDUE' ? 'red' : st === 'DRAFT' ? 'amber' : 'indigo'}>
+                              {st}
+                            </Badge>
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <p className="px-1 py-2 text-center text-[10px] text-ink-400">Latest 30 bills · tap to open the full invoice</p>
+            </div>
+          ) : (
           <div className="min-h-[140px] flex-1 overflow-y-auto px-3 py-2">
+            {/* Cart items scroll independently only when the bill is longer than
+                the visible area. Do not contain overscroll; allow page scrolling
+                to continue when this list reaches either edge. */}
             {!cart.length ? (
               <div className="flex min-h-[140px] flex-col items-center justify-center px-2 py-5 text-center">
                 <PackageSearch size={22} className="mb-2 text-ink-300" />
@@ -412,9 +518,39 @@ export default function PosPage() {
                           onChange={(e) => setPrice(l.product_id, Number(e.target.value) || 0)}
                         />
                         <span className="min-w-[78px] text-right text-sm font-extrabold tabular-nums text-ink-900">
-                          {money(l.qty * l.unit_price)}
+                          {money(Math.round(l.qty * l.unit_price * (1 - (l.discount_pct || 0) / 100) * 100) / 100)}
                         </span>
                       </div>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-ink-400">
+                        GST
+                        <select
+                          value={l.gst_rate}
+                          onChange={(e) => setLineGst(l.product_id, Number(e.target.value))}
+                          className="rounded-md border border-ink-200 bg-white px-1.5 py-1 text-[11px] font-bold text-ink-700 outline-none focus:border-brand-400"
+                        >
+                          {GST_RATES.map((g) => (
+                            <option key={g} value={g}>{g}%</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-ink-400">
+                        Disc %
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={l.discount_pct || 0}
+                          onChange={(e) => setLineDisc(l.product_id, Number(e.target.value) || 0)}
+                          className="w-14 rounded-md border border-ink-200 px-1.5 py-1 text-[11px] font-bold tabular-nums text-ink-700 outline-none focus:border-brand-400"
+                        />
+                      </label>
+                      {l.discount_pct ? (
+                        <span className="text-[10px] font-bold text-emerald-600">
+                          −{money(Math.round(l.qty * l.unit_price * (l.discount_pct / 100) * 100) / 100)}
+                        </span>
+                      ) : null}
                     </div>
                     {l.stock > 0 && l.qty > l.stock ? (
                       <p className="mt-1 text-[10px] font-semibold text-rose-600">Only {l.stock} in stock</p>
@@ -424,6 +560,7 @@ export default function PosPage() {
               </ul>
             )}
           </div>
+          )}
 
           {/* Fixed checkout area; cart line items scroll above it. */}
           <div className="shrink-0 border-t border-ink-100 bg-white p-3 sm:p-4">
@@ -458,6 +595,18 @@ export default function PosPage() {
               </div>
             </div>
 
+<label className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-brand-50 px-3 py-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-brand-700">Bill discount %</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={billDisc}
+                onChange={(e) => setBillDisc(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
+                className="w-16 rounded-md border border-brand-200 bg-white px-2 py-1 text-right text-xs font-bold tabular-nums text-ink-900 outline-none focus:border-brand-400"
+              />
+            </label>
+
             <dl className="mt-2.5 space-y-1 text-xs">
               <div className="flex justify-between text-ink-500">
                 <dt>Subtotal (taxable)</dt><dd className="tabular-nums">{money(totals.subtotal)}</dd>
@@ -468,6 +617,18 @@ export default function PosPage() {
               {totals.roundOff !== 0 ? (
                 <div className="flex justify-between text-ink-500">
                   <dt>Round-off</dt><dd className="tabular-nums">{money(totals.roundOff)}</dd>
+                </div>
+              ) : null}
+              {totals.lineDisc > 0 ? (
+                <div className="flex justify-between text-emerald-600">
+                  <dt>Line discounts</dt>
+                  <dd className="tabular-nums">−{money(totals.lineDisc)}</dd>
+                </div>
+              ) : null}
+              {totals.billDiscAmt > 0 ? (
+                <div className="flex justify-between text-emerald-600">
+                  <dt>Bill discount ({billDisc}%)</dt>
+                  <dd className="tabular-nums">−{money(totals.billDiscAmt)}</dd>
                 </div>
               ) : null}
               <div className="flex justify-between border-t border-dashed border-ink-200 pt-1.5 text-sm font-extrabold text-ink-900">
@@ -538,72 +699,7 @@ export default function PosPage() {
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink-950/50 p-4 backdrop-blur-sm print:static print:overflow-visible print:bg-transparent print:p-0 print:backdrop-blur-none">
           <div className="mt-8 w-full max-w-md">
             <div className="print-area overflow-hidden rounded-2xl bg-white shadow-pop">
-              <div className="border-b border-ink-100 bg-brand-50 px-6 py-4 text-center">
-                <p className="text-sm font-extrabold text-ink-900">{receipt.org?.name}</p>
-                <p className="text-[11px] text-ink-500">
-                  {receipt.org?.gstin ? `GSTIN ${receipt.org.gstin}` : receipt.org?.address || ''}
-                </p>
-                <p className="mt-1 text-[11px] font-bold uppercase tracking-widest text-brand-700">Tax Invoice</p>
-              </div>
-              <div className="px-6 py-4">
-                <div className="flex justify-between text-xs text-ink-600">
-                  <span>
-                    <strong className="text-ink-900">{receiptInv.number}</strong>
-                    <br />
-                    {receiptInv.issue_date}
-                  </span>
-                  <span className="text-right">
-                    {receiptInv.customer_name}
-                    <br />
-                    <Badge tone={receiptInv.amount_paid >= receiptInv.total ? 'green' : 'amber'}>
-                      {receiptInv.amount_paid >= receiptInv.total ? 'PAID' : paymentMode}
-                    </Badge>
-                  </span>
-                </div>
-                <table className="mt-3 w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-ink-200 text-[10px] uppercase tracking-wide text-ink-400">
-                      <th className="py-1 text-left">Item</th>
-                      <th className="py-1 text-right">Qty</th>
-                      <th className="py-1 text-right">Rate</th>
-                      <th className="py-1 text-right">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(receipt.items || []).map((it) => (
-                      <tr key={it.id} className="border-b border-ink-100 last:border-0">
-                        <td className="py-1.5 pr-2 text-ink-800">{it.description}</td>
-                        <td className="py-1.5 text-right tabular-nums text-ink-600">
-                          {it.qty} {it.unit}
-                        </td>
-                        <td className="py-1.5 text-right tabular-nums text-ink-600">{money(it.unit_price)}</td>
-                        <td className="py-1.5 text-right font-semibold tabular-nums text-ink-900">{money(it.line_total)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <dl className="mt-3 space-y-1 text-xs">
-                  <div className="flex justify-between text-ink-500">
-                    <dt>Taxable value</dt>
-                    <dd className="tabular-nums">{money(receiptInv.subtotal)}</dd>
-                  </div>
-                  <div className="flex justify-between text-ink-500">
-                    <dt>GST</dt>
-                    <dd className="tabular-nums">{money(receiptInv.tax_total)}</dd>
-                  </div>
-                  <div className="flex justify-between border-t border-dashed border-ink-300 pt-1.5 text-sm font-extrabold text-ink-900">
-                    <dt>Total</dt>
-                    <dd className="tabular-nums">{money(receiptInv.total)}</dd>
-                  </div>
-                  <div className="flex justify-between text-ink-500">
-                    <dt>Paid ({receiptInv.payment_mode || paymentMode})</dt>
-                    <dd className="tabular-nums">{money(receiptInv.amount_paid)}</dd>
-                  </div>
-                </dl>
-                <p className="mt-3 text-center text-[10px] text-ink-400">
-                  Thank you · BFO Business Finance OS
-                </p>
-              </div>
+              <ReceiptDoc variant="receipt" invoice={receiptInv} items={receipt.items || []} org={receipt.org || {}} />
             </div>
             <div className="mt-3 flex gap-2 no-print">
               <button className="btn-primary flex-1" onClick={() => window.print()}>

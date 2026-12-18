@@ -81,7 +81,7 @@ export function PageHeader({
         <h1 className="text-2xl font-bold tracking-tight text-ink-900">{title}</h1>
         {subtitle ? <p className="mt-1 text-sm text-ink-500 max-w-3xl">{subtitle}</p> : null}
       </div>
-      {actions ? <div className="flex items-center gap-2 no-print">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2 no-print">{actions}</div> : null}
     </div>
   );
 }

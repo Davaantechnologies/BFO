@@ -121,13 +121,28 @@ export async function POST(req: Request) {
     });
   }
 
+  // Bill-level discount: scale each line's taxable + tax by (1 − bill%), with the
+  // same per-line rounding the POS preview uses (client/server parity).
+  const billDiscPct =
+    typeof b.bill_discount_pct === 'number' && isFinite(b.bill_discount_pct)
+      ? Math.min(100, Math.max(0, b.bill_discount_pct))
+      : 0;
+  const billFactor = 1 - billDiscPct / 100;
+  const lineOf = (it: (typeof items)[number]) => {
+    const r0 = computeLine(it, interState);
+    return { ...r0, taxable: round2(r0.taxable * billFactor), tax: round2(r0.tax * billFactor) };
+  };
+
   const totals = items.reduce(
     (acc, it) => {
-      const r = computeLine(it, interState);
+      const r = lineOf(it);
+      const lineGross = it.qty * it.unit_price;
       return {
         subtotal: round2(acc.subtotal + r.taxable),
         tax_total: round2(acc.tax_total + r.tax),
-        discount_total: round2(acc.discount_total + it.qty * it.unit_price * (it.discount_pct / 100)),
+        discount_total: round2(
+          acc.discount_total + lineGross * (it.discount_pct / 100) + lineGross * (billDiscPct / 100),
+        ),
       };
     },
     { subtotal: 0, tax_total: 0, discount_total: 0 },
@@ -171,7 +186,7 @@ export async function POST(req: Request) {
         b.payment_mode ? String(b.payment_mode).toUpperCase().slice(0, 16) : null,
       );
       items.forEach((it, i) => {
-        const r = computeLine(it, interState);
+        const r = lineOf(it);
         db.prepare(
           `INSERT INTO invoice_items (id, invoice_id, product_id, description, hsn_code, unit, qty, unit_price,
             discount_pct, gst_rate, line_net, tax_amount, line_total, sort)
@@ -206,7 +221,7 @@ export async function POST(req: Request) {
             total,
             created_by: ctx.auth.user.id,
           },
-          items.map((it) => ({ product_id: it.product_id, qty: it.qty, line_net: computeLine(it, interState).taxable, tax_amount: computeLine(it, interState).tax })),
+          items.map((it) => { const r = lineOf(it); return { product_id: it.product_id, qty: it.qty, line_net: r.taxable, tax_amount: r.tax }; }),
         );
         for (const it of items) {
           if (!it.product_id) continue;

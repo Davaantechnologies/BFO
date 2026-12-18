@@ -56,6 +56,9 @@ function migrate(database: Db): void {
   addCol('products', 'barcode', 'barcode TEXT');                                  // EAN/UPC for POS scanning
   addCol('invoices', 'payment_mode', 'payment_mode TEXT');                        // cash/upi/card at checkout
   addCol('purchases', 'supplier_invoice_no', 'supplier_invoice_no TEXT');         // duplicate-invoice detection
+  addCol('organizations', 'logo_url', 'logo_url TEXT');                            // org logo (data URL)
+  addCol('organizations', 'receipt_theme', "receipt_theme TEXT NOT NULL DEFAULT 'classic'"); // invoice design
+  addCol('organizations', 'receipt_config', 'receipt_config TEXT');                // JSON accent/footer/banners
 }
 
 export const db: Db = g.__bfoDb ?? (g.__bfoDb = init());

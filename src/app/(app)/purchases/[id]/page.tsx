@@ -147,7 +147,8 @@ export default async function PurchaseDetailPage({
               <BookOpenCheck size={14} /> Accounting entry
             </h3>
             {lines.length ? (
-              <table className="w-full text-sm">
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[420px] text-sm">
                 <tbody className="divide-y divide-ink-100">
                   {lines.map((l) => (
                     <tr key={l.id}>
@@ -161,6 +162,7 @@ export default async function PurchaseDetailPage({
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : (
               <p className="text-xs text-ink-500">No journal entry (purchase cancelled or deleted).</p>
             )}

@@ -17,7 +17,7 @@ export async function GET(req: Request, { params }: Params) {
   const items = db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort').all(id);
   const payments = db.prepare('SELECT * FROM payments WHERE invoice_id = ? ORDER BY paid_date').all(id);
   const org = db
-    .prepare('SELECT name, legal_name, gstin, pan, address, state_code, state_name, email, phone, bank_name, bank_account, bank_ifsc, invoice_prefix FROM organizations WHERE id = ?')
+    .prepare('SELECT name, legal_name, gstin, pan, address, state_code, state_name, email, phone, bank_name, bank_account, bank_ifsc, invoice_prefix, logo_url, website, receipt_theme, receipt_config FROM organizations WHERE id = ?')
     .get(ctx.orgId);
   const journal = db
     .prepare(
