@@ -78,7 +78,9 @@ function rowDocs(orgId: string): SearchDoc[] {
 
   const products = db
     .prepare(
-      `SELECT id, name, sku, barcode, hsn_code FROM products WHERE org_id = ? LIMIT 800`,
+      `SELECT p.id, p.name, p.sku, p.barcode, p.hsn_code, p.status,
+               COALESCE((SELECT SUM(qty) FROM inventory_levels il WHERE il.product_id = p.id), 0) AS stock
+        FROM products p WHERE p.org_id = ? LIMIT 800`,
     )
     .all(orgId) as Array<Record<string, string | null>>;
   for (const p of products) {
@@ -86,7 +88,9 @@ function rowDocs(orgId: string): SearchDoc[] {
       type: 'product',
       id: String(p.id),
       title: String(p.name),
-      subtitle: `Product · ${p.sku}${p.barcode ? ` · ${p.barcode}` : ''}`,
+      subtitle: `Product · ${p.sku}${p.barcode ? ` · ${p.barcode}` : ''} · ${
+        Number(p.stock) > 0 ? `${p.stock} in stock` : 'out of stock'
+      }${p.status && p.status !== 'ACTIVE' ? ' · inactive' : ''}`,
       href: `/products/${p.id}`,
       identifiers: [p.sku, p.barcode].filter(Boolean).map((x) => String(x)),
       tokens: [

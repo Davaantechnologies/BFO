@@ -31,8 +31,8 @@ export function SettingsForm({ org }: { org: Record<string, any> }) {
   const [logo, setLogo] = useState<string>(org.logo_url || '');
 
   function onLogo(file: File) {
-    if (file.size > 400_000) {
-      setError('Logo too large — keep it under 400KB (PNG/JPG/SVG)');
+    if (file.size > 5_000_000) {
+      setError('Logo too large — keep it under 5MB (PNG/JPG/SVG)');
       return;
     }
     const reader = new FileReader();
@@ -81,7 +81,7 @@ export function SettingsForm({ org }: { org: Record<string, any> }) {
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-ink-800">Organisation logo</p>
-          <p className="text-xs text-ink-500">Printed on invoices, receipts and the invoice designer. PNG/JPG/SVG up to 400KB.</p>
+          <p className="text-xs text-ink-500">Printed on invoices, receipts and the invoice designer. PNG/JPG/SVG up to 5MB.</p>
           <div className="mt-2 flex gap-2">
             <label className="btn-secondary btn-sm cursor-pointer">
               <ImagePlus size={14} /> {logo ? 'Replace logo' : 'Upload logo'}

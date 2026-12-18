@@ -62,9 +62,9 @@ export function InvoiceDesigner({ org, invoice, items }: Props) {
     input.onchange = () => {
       const f = input.files?.[0];
       if (!f) return;
-      readImage(f, 400_000, (url) => {
+      readImage(f, 5_000_000, (url) => {
         if (!url) {
-          toast('error', 'Image too large — max 400 KB (PNG/JPG/WebP/SVG)');
+          toast('error', 'Image too large — max 5 MB (PNG/JPG/WebP/SVG)');
           return;
         }
         setCfg({ [key]: url } as Partial<ReceiptConfig>);
@@ -107,30 +107,7 @@ export function InvoiceDesigner({ org, invoice, items }: Props) {
                   theme === t.id ? 'border-brand-500 bg-brand-50 ring-1 ring-brand-400' : 'border-ink-200 hover:border-ink-300'
                 }`}
               >
-                {/* mini preview */}
-                <div className="mb-1.5 h-12 overflow-hidden rounded-md border border-ink-100 bg-white">
-                  {t.id === 'classic' ? (
-                    <div className="h-4" style={{ background: `linear-gradient(135deg, ${config.accent || '#f36f21'}, ${config.accent || '#f36f21'}cc)` }} />
-                  ) : t.id === 'minimal' ? (
-                    <div className="flex h-full flex-col items-center justify-center gap-1">
-                      <div className="h-1 w-8 bg-ink-300" />
-                      <div className="h-1 w-12 bg-ink-100" />
-                    </div>
-                  ) : t.id === 'bold' ? (
-                    <>
-                      <div className="h-4 bg-ink-900" />
-                      <div className="h-1" style={{ background: config.accent || '#f36f21' }} />
-                    </>
-                  ) : t.id === 'compact' ? (
-                    <div className="space-y-1 p-1.5">
-                      <div className="h-1 w-full bg-ink-100" />
-                      <div className="h-1 w-3/4 bg-ink-100" />
-                      <div className="h-1 w-5/6 bg-ink-100" />
-                    </div>
-                  ) : (
-                    <div className="m-1 h-9 border-2" style={{ borderColor: config.accent || '#f36f21' }} />
-                  )}
-                </div>
+                <ThemeMini id={t.id} accent={config.accent || '#f36f21'} />
                 <p className="text-[11px] font-bold text-ink-900">{t.name}</p>
                 <p className="line-clamp-2 text-[10px] leading-tight text-ink-400">{t.desc}</p>
                 {theme === t.id ? (
@@ -200,7 +177,7 @@ export function InvoiceDesigner({ org, invoice, items }: Props) {
         <Card>
           <p className="label mb-2">Custom design banners (optional)</p>
           <p className="mb-3 text-[11px] leading-relaxed text-ink-500">
-            Compatible image banners (PNG/JPG/WebP/SVG, ≤400 KB) shown at the top and bottom of every bill —
+            Compatible image banners (PNG/JPG/WebP/SVG, ≤5 MB each) shown at the top and bottom of every bill —
             your letterhead, logo strip or payment QR. Full custom HTML templates are intentionally not accepted
             so prints stay safe and print-consistent.
           </p>
@@ -255,6 +232,120 @@ export function InvoiceDesigner({ org, invoice, items }: Props) {
           </p>
         </div>
       </div>
+    </div>
+  );
+}
+
+
+function ThemeMini({ id, accent }: { id: string; accent: string }) {
+  const box = 'mb-1.5 h-12 overflow-hidden rounded-md border border-ink-100 bg-white';
+  if (id === 'classic') {
+    return (
+      <div className={box}>
+        <div className="h-4" style={{ background: `linear-gradient(135deg, ${accent}, ${accent}cc)` }} />
+        <div className="space-y-1 p-1.5"><div className="h-1 w-full bg-ink-100" /><div className="h-1 w-2/3 bg-ink-100" /></div>
+      </div>
+    );
+  }
+  if (id === 'minimal') {
+    return (
+      <div className={`${box} flex flex-col items-center justify-center gap-1`}>
+        <div className="h-1 w-8 bg-ink-300" /><div className="h-1 w-12 bg-ink-100" /><div className="h-1 w-10 bg-ink-100" />
+      </div>
+    );
+  }
+  if (id === 'bold') {
+    return (
+      <div className={box}>
+        <div className="h-4 bg-ink-900" />
+        <div className="h-1" style={{ background: accent }} />
+        <div className="space-y-1 p-1.5"><div className="h-1 w-3/4 bg-ink-100" /></div>
+      </div>
+    );
+  }
+  if (id === 'compact') {
+    return (
+      <div className={`${box} space-y-1 p-1.5`}>
+        <div className="h-1 w-full bg-ink-100" /><div className="h-1 w-3/4 bg-ink-100" /><div className="h-1 w-5/6 bg-ink-100" /><div className="h-1 w-1/2 bg-ink-100" />
+      </div>
+    );
+  }
+  if (id === 'elegant') {
+    return <div className={`${box} m-1 h-9 border-2`} style={{ borderColor: accent }} />;
+  }
+  if (id === 'creative') {
+    return (
+      <div className={`${box} relative`}>
+        <span className="absolute right-1 top-1 block h-7 w-2 -skew-x-[22deg] bg-ink-900" />
+        <span className="absolute right-4 top-1 block h-8 w-3 -skew-x-[22deg]" style={{ background: accent }} />
+        <div className="p-1.5">
+          <p className="text-[7px] font-black uppercase leading-none">In<span style={{ color: accent }}>voice</span></p>
+          <div className="mt-1.5 h-1.5 w-10 bg-ink-900" /><div className="mt-1 h-1 w-14 bg-ink-100" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'corporate') {
+    return (
+      <div className={`${box} relative`}>
+        <span className="absolute left-0 top-0 h-2 w-8 -skew-x-[26deg] -translate-x-1" style={{ background: accent }} />
+        <span className="absolute bottom-0 right-0 h-2 w-8 -skew-x-[26deg] translate-x-1" style={{ background: accent }} />
+        <div className="mt-2 space-y-1 p-1.5">
+          <div className="h-1.5 w-10" style={{ background: accent }} />
+          <div className="h-1 w-full border border-ink-200" /><div className="h-1 w-5/6 border border-ink-200" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'gst') {
+    return (
+      <div className={`${box} p-1.5`}>
+        <div className="border-b border-ink-800 pb-0.5 text-center text-[6px] font-black uppercase">Tax Invoice</div>
+        <div className="mt-1 grid grid-cols-3 gap-px bg-ink-200">
+          {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-2 bg-white" />)}
+        </div>
+        <div className="mt-1 h-1 w-2/3 bg-ink-100" />
+      </div>
+    );
+  }
+  if (id === 'modern') {
+    return (
+      <div className={box}>
+        <div className="flex items-center gap-1 p-1.5">
+          <span className="h-4 w-4 border-2" style={{ borderColor: accent }} />
+          <div className="h-1.5 w-12 bg-ink-300" />
+        </div>
+        <div className="mx-1.5 h-2" style={{ background: accent }} />
+        <div className="mt-1 ml-1.5 h-1.5 w-10" style={{ background: accent }} />
+      </div>
+    );
+  }
+  if (id === 'plain') {
+    return (
+      <div className={`${box} space-y-1 p-1.5 font-mono`}>
+        <div className="border-y border-dashed border-ink-400 py-0.5"><div className="h-1 w-10 bg-ink-300" /></div>
+        <div className="h-1 w-full border-b border-dashed border-ink-300" />
+        <div className="h-1 w-full border-b border-dashed border-ink-300" />
+        <div className="h-1 w-1/2 border-b border-dashed border-ink-300" />
+      </div>
+    );
+  }
+  if (id === 'billbook') {
+    return (
+      <div className={`${box} flex flex-col items-center gap-1 p-1.5`}>
+        <span className="h-3 w-3 rounded-full bg-ink-300" />
+        <div className="h-1 w-12 bg-ink-300" />
+        <div className="w-full border-t border-dashed border-ink-400 pt-1"><div className="h-1 w-full bg-ink-100" /></div>
+        <div className="h-1 w-3/4 bg-ink-100" />
+      </div>
+    );
+  }
+  // thermal
+  return (
+    <div className={`${box} mx-auto w-2/3 space-y-1 p-1.5 font-mono`}>
+      <div className="mx-auto h-1 w-8 bg-ink-300" />
+      <div className="border border-dashed border-ink-500 px-1 py-0.5"><div className="mx-auto h-1 w-10 bg-ink-400" /></div>
+      <div className="h-1 w-full bg-ink-100" /><div className="h-1 w-2/3 bg-ink-100" />
     </div>
   );
 }
