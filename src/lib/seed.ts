@@ -122,6 +122,9 @@ export function runSeed(): void {
   );
   for (const u of users) insU.run(u.id, u.name, u.email, pw, u.type, u.title);
 
+  // Demo owner runs the platform admin portal (superadmin).
+  db.prepare(`UPDATE users SET is_superadmin = 1 WHERE email = 'owner@demo.com'`).run();
+
   // ============ ORGANISATIONS ============
   const orgs = [
     {
@@ -793,6 +796,10 @@ export function runSeed(): void {
   writeAudit({ orgId: org1.id, userId: users[3].id, userName: users[3].name, action: 'ITC_RECONCILIATION_RUN', entity: 'gst' });
   writeAudit({ orgId: org1.id, userId: users[1].id, userName: users[1].name, action: 'OCR_PURCHASE_CAPTURED', entity: 'purchase' });
   writeAudit({ orgId: org2.id, userId: users[4].id, userName: users[4].name, action: 'LOGIN', entity: 'session' });
+
+  // Demo workspaces ship fully set up — the onboarding wizard is for real
+  // signups only (register leaves onboarded_at NULL until the wizard finishes).
+  db.prepare('UPDATE organizations SET onboarded_at = COALESCE(onboarded_at, created_at) WHERE onboarded_at IS NULL').run();
 
   // Sanity: books must balance
   const tb = db.prepare(

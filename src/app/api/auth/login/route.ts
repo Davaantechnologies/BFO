@@ -14,12 +14,15 @@ export async function POST(req: Request) {
   if (missing) return err(`Missing field: ${missing}`, 422);
 
   const user = db
-    .prepare('SELECT id, name, email, password_hash, type FROM users WHERE lower(email) = lower(?)')
+    .prepare('SELECT id, name, email, password_hash, type, status FROM users WHERE lower(email) = lower(?)')
     .get(String(body.email).trim()) as
-    | { id: string; name: string; email: string; password_hash: string; type: string }
+    | { id: string; name: string; email: string; password_hash: string; type: string; status: string }
     | undefined;
   if (!user || !verifyPassword(String(body.password), user.password_hash)) {
     return err('Invalid email or password', 401);
+  }
+  if (user.status === 'SUSPENDED') {
+    return err('This account has been suspended. Contact support@gensolutions.in.', 403);
   }
 
   await createSession(user.id);

@@ -7,6 +7,12 @@ import { ensureAccounts } from '@/lib/accounting';
 import { isValidGstin, STATE_CODES } from '@/lib/gst';
 import { writeAudit } from '@/lib/audit';
 
+function addDays(d: Date, days: number) {
+  const x = new Date(d);
+  x.setDate(x.getDate() + days);
+  return x;
+}
+
 export async function POST(req: Request) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
@@ -33,9 +39,11 @@ export async function POST(req: Request) {
       db.prepare(
         'INSERT INTO users (id, name, email, password_hash, type, title) VALUES (?, ?, ?, ?, ?, ?)',
       ).run(userId, String(body.name).trim(), email, hashPassword(String(body.password)), 'BUSINESS', 'Owner');
+      // New workspaces start a1-month free trial (no card required) and the
+      // onboarding wizard (onboarded_at set when the wizard is completed).
       db.prepare(
-        `INSERT INTO organizations (id, name, legal_name, gstin, pan, address, state_code, state_name, email, phone)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO organizations (id, name, legal_name, gstin, pan, address, state_code, state_name, email, phone, trial_ends_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         orgId,
         String(body.orgName).trim(),
@@ -47,6 +55,7 @@ export async function POST(req: Request) {
         stateName,
         email,
         String(body.phone || '') || null,
+        addDays(new Date(), 30).toISOString(),
       );
       db.prepare('INSERT INTO memberships (id, user_id, org_id, role) VALUES (?, ?, ?, ?)').run(
         newId('mem'),

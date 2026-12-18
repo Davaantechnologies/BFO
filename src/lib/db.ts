@@ -59,6 +59,16 @@ function migrate(database: Db): void {
   addCol('organizations', 'logo_url', 'logo_url TEXT');                            // org logo (data URL)
   addCol('organizations', 'receipt_theme', "receipt_theme TEXT NOT NULL DEFAULT 'classic'"); // invoice design
   addCol('organizations', 'receipt_config', 'receipt_config TEXT');                // JSON accent/footer/banners
+  addCol('organizations', 'status', "status TEXT NOT NULL DEFAULT 'ACTIVE'");       // ACTIVE | SUSPENDED (superadmin)
+  addCol('organizations', 'trial_ends_at', 'trial_ends_at TEXT');                   //1-month free trial (NULL = no limit)
+  addCol('organizations', 'onboarded_at', 'onboarded_at TEXT');                     // onboarding wizard completed
+  addCol('organizations', 'industry', 'industry TEXT');                             // onboarding: business type
+  addCol('users', 'is_superadmin', 'is_superadmin INTEGER NOT NULL DEFAULT 0');     // platform admin portal access
+  addCol('users', 'status', "status TEXT NOT NULL DEFAULT 'ACTIVE'");             // ACTIVE | SUSPENDED (platform)
+
+  // Legacy workspaces predate the onboarding wizard — mark them complete and
+  // keep existing trials unlimited (NULL trial_ends_at = no expiry).
+  database.prepare('UPDATE organizations SET onboarded_at = COALESCE(onboarded_at, created_at) WHERE onboarded_at IS NULL').run();
 }
 
 export const db: Db = g.__bfoDb ?? (g.__bfoDb = init());

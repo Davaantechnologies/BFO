@@ -19,6 +19,7 @@ export interface ShellUser {
   email: string;
   type: string;
   title?: string | null;
+  is_superadmin?: number;
 }
 export interface ShellMembership {
   org_id: string;
@@ -76,17 +77,56 @@ const NAV: Array<{
   },
 ];
 
+/** Free-trial countdown + suspended-workspace notice (below the topbar). */
+function TrialBanner({ trialEndsAt, orgStatus }: { trialEndsAt?: string | null; orgStatus?: string | null }) {
+  if (orgStatus === 'SUSPENDED') {
+    return (
+      <div className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-center text-xs font-medium text-destructive no-print">
+        This workspace has been suspended by the platform administrator. Contact support@gensolutions.in.
+      </div>
+    );
+  }
+  if (!trialEndsAt) return null;
+  const msLeft = new Date(trialEndsAt).getTime() - Date.now();
+  const days = Math.ceil(msLeft / 86400000);
+  if (msLeft <= 0) {
+    return (
+      <div className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-center text-xs font-medium no-print">
+        <span className="text-destructive">Your 1-month free trial has ended.</span>{' '}
+        <Link href="/settings" className="underline underline-offset-2">
+          Choose a plan to keep billing — your data is safe.
+        </Link>
+      </div>
+    );
+  }
+  if (days > 7) return null;
+  return (
+    <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-xs font-medium no-print">
+      <span className="text-amber-600">Free trial: {days} day{days === 1 ? '' : 's'} left.</span>{' '}
+      <Link href="/settings" className="underline underline-offset-2">
+        Upgrade anytime
+      </Link>
+    </div>
+  );
+}
+
 export function AppShell({
   user,
   memberships,
   activeOrg,
   logoUrl,
+  isSuperadmin = false,
+  trialEndsAt = null,
+  orgStatus = null,
   children,
 }: {
   user: ShellUser;
   memberships: ShellMembership[];
   activeOrg: ShellMembership | null;
   logoUrl?: string | null;
+  isSuperadmin?: boolean;
+  trialEndsAt?: string | null;
+  orgStatus?: string | null;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -169,6 +209,35 @@ export function AppShell({
           </div>
         );
       })}
+
+      {isSuperadmin ? (
+        <div className="mb-3">
+          <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-widest text-brand-400">
+            Platform
+          </p>
+          {[
+            { href: '/admin', label: 'Overview', match: (p: string) => p === '/admin' },
+            { href: '/admin/organizations', label: 'Organizations', match: (p: string) => p.startsWith('/admin/organizations') },
+            { href: '/admin/users', label: 'Users', match: (p: string) => p.startsWith('/admin/users') },
+          ].map((item) => {
+            const active = item.match(pathname);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileOpen(false)}
+                className={`mb-0.5 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                  active ? 'bg-brand-50 text-brand-700 font-semibold' : 'text-ink-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <ShieldCheck size={16} className="shrink-0" />
+                {item.label}
+                {active ? <span className="ml-auto h-1.5 w-1.5 rounded-full bg-brand-500" aria-hidden /> : null}
+              </Link>
+            );
+          })}
+        </div>
+      ) : null}
 
       <div className="mt-auto space-y-2 pt-4">
         <div className="rounded-lg bg-white/5 p-3">
@@ -327,6 +396,8 @@ export function AppShell({
 
         <SearchPalette />
         <ShortcutsManager />
+
+        <TrialBanner trialEndsAt={trialEndsAt} orgStatus={orgStatus} />
 
         <main className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6">{children}</main>
 

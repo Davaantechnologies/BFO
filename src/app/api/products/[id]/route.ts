@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { uploadImage } from '@/lib/images';
 import { guard, json, err, readJson } from '@/lib/api';
 import { writeAudit } from '@/lib/audit';
 
@@ -43,7 +44,8 @@ export async function PATCH(req: Request, { params }: Params) {
   let imageUrl: string | null | undefined;
   if (b.image_file && typeof b.image_file === 'string') {
     if (b.image_file.length > 700_000) return err('Image too large (max ~500KB)', 422);
-    imageUrl = b.image_file;
+    // Cloudinary when configured (only the CDN URL is stored); data URL otherwise.
+    imageUrl = await uploadImage(b.image_file);
   } else if (b.image_url !== undefined) {
     imageUrl = b.image_url || null;
   }
