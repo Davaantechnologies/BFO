@@ -141,6 +141,23 @@ async function main() {
   );
   t('POS receipt has items', (posFull.json?.items || []).length === 1);
 
+  // ===== POS held draft =====
+  const heldPos = await owner.req('POST', '/api/invoices', {
+    items: [{ product_id: posProduct.id, description: posProduct.name, qty: 1, unit_price: posProduct.sale_price, gst_rate: posProduct.gst_rate }],
+    customer_name: 'Walk-in Customer',
+    status: 'DRAFT',
+    issue_date: new Date().toISOString().slice(0, 10),
+  });
+  t('POS hold creates draft invoice', heldPos.status === 201, `${heldPos.status} ${JSON.stringify(heldPos.json).slice(0, 120)}`);
+  const heldFull = await owner.req('GET', `/api/invoices/${heldPos.json?.id}`);
+  t(
+    'POS held draft is not paid',
+    heldFull.status === 200 &&
+      heldFull.json?.invoice?.status === 'DRAFT' &&
+      Number(heldFull.json?.invoice?.amount_paid || 0) === 0,
+    `status=${heldFull.json?.invoice?.status} paid=${heldFull.json?.invoice?.amount_paid}`,
+  );
+
   // ===== Z-report =====
   const z = await owner.req('GET', '/api/reports/zreport');
   t(
