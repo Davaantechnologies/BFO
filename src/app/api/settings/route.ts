@@ -20,9 +20,9 @@ export async function PATCH(req: Request) {
   const stateCode = gstin ? gstin.slice(0, 2) : b.state_code;
 
   if (b.logo_url !== undefined || b.receipt_theme !== undefined || b.receipt_config !== undefined) {
-    const logo = b.logo_url !== undefined ? (b.logo_url ? String(b.logo_url).slice(0, 900_000) : '') : undefined;
+    const logo = b.logo_url !== undefined ? (b.logo_url ? String(b.logo_url).slice(0, 7_000_000) : '') : undefined;
     const theme = b.receipt_theme !== undefined ? String(b.receipt_theme).toLowerCase().slice(0, 24) : undefined;
-    const config = b.receipt_config !== undefined ? (b.receipt_config ? JSON.stringify(b.receipt_config).slice(0, 900_000) : null) : undefined;
+    const config = b.receipt_config !== undefined ? (b.receipt_config ? JSON.stringify(b.receipt_config).slice(0, 16_000_000) : null) : undefined;
     db.prepare(
       `UPDATE organizations SET logo_url = COALESCE(?, logo_url), receipt_theme = COALESCE(?, receipt_theme), receipt_config = COALESCE(?, receipt_config) WHERE id = ?`,
     ).run(logo ?? null, theme ?? null, config ?? null, ctx.orgId);

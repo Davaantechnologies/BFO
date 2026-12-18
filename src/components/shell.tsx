@@ -79,11 +79,13 @@ export function AppShell({
   user,
   memberships,
   activeOrg,
+  logoUrl,
   children,
 }: {
   user: ShellUser;
   memberships: ShellMembership[];
   activeOrg: ShellMembership | null;
+  logoUrl?: string | null;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -119,9 +121,14 @@ export function AppShell({
   const nav = (
     <nav className="flex h-full flex-col gap-1 overflow-y-auto px-3 py-4">
       <div className="mb-4 flex items-center gap-2.5 px-2">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 text-sm font-black text-white shadow">
-          B
-        </div>
+        {logoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={logoUrl} alt="" className="h-9 w-9 rounded-lg bg-white object-contain p-0.5 shadow" />
+        ) : (
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 text-sm font-black text-white shadow">
+            B
+          </div>
+        )}
         <div className="min-w-0">
           <p className="truncate text-sm font-bold text-white leading-tight">Business Finance OS</p>
           <p className="text-[10px] uppercase tracking-widest text-brand-300">DAVAN Technologies</p>
@@ -211,6 +218,10 @@ export function AppShell({
           </button>
 
           <div className="flex items-center gap-2">
+            {logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={logoUrl} alt="" className="h-6 w-6 rounded object-contain ring-1 ring-ink-200 lg:hidden" />
+            ) : null}
             <span className="hidden text-xs font-semibold uppercase tracking-wide text-ink-400 sm:inline">
               Workspace
             </span>
