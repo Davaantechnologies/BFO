@@ -12,9 +12,9 @@ export interface AuditInput {
 }
 
 /** Append an immutable audit-trail entry. Never throws. */
-export function writeAudit(input: AuditInput): void {
+export async function writeAudit(input: AuditInput): Promise<void>{
   try {
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO audit_logs (id, org_id, user_id, user_name, action, entity, entity_id, details)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
@@ -26,7 +26,7 @@ export function writeAudit(input: AuditInput): void {
       input.entity ?? null,
       input.entityId ?? null,
       input.details ? JSON.stringify(input.details) : null,
-    );
+    ));
   } catch (e) {
     console.error('audit write failed', e);
   }
@@ -42,11 +42,11 @@ export interface AuditRow {
   created_at: string;
 }
 
-export function listAudit(orgId: string, limit = 200): AuditRow[] {
-  return db
+export async function listAudit(orgId: string, limit = 200): Promise<AuditRow[]>{
+  return (await db
     .prepare(
       `SELECT id, user_name, action, entity, entity_id, details, created_at
        FROM audit_logs WHERE org_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
     )
-    .all(orgId, limit) as unknown as AuditRow[];
+    .all(orgId, limit)) as unknown as AuditRow[];
 }

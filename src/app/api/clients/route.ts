@@ -11,26 +11,26 @@ export async function GET(req: Request) {
   const auth = await getAuth();
   if (!auth) return err('Not authenticated', 401);
   void req;
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT o.id, o.name, o.gstin, o.state_name, m.role
        FROM memberships m JOIN organizations o ON o.id = m.org_id
        WHERE m.user_id = ? AND m.status = 'ACTIVE'
        ORDER BY o.name`,
     )
-    .all(auth.user.id) as Array<{ id: string; name: string; gstin: string | null; state_name: string; role: string }>;
+    .all(auth.user.id)) as Array<{ id: string; name: string; gstin: string | null; state_name: string; role: string }>;
 
-  const clients = rows.map((r) => {
-    const openTasks = db
+  const clients = await Promise.all(rows.map(async (r) => {
+    const openTasks = (await db
       .prepare("SELECT COUNT(*) c FROM tasks WHERE org_id = ? AND status != 'DONE'")
-      .get(r.id) as { c: number };
-    const overdueInv = db
+      .get(r.id)) as { c: number };
+    const overdueInv = (await db
       .prepare(
         `SELECT COUNT(*) c, COALESCE(SUM(total - amount_paid),0) s FROM invoices
          WHERE org_id = ? AND status IN ('SENT','PARTIAL') AND due_date < ?`,
       )
-      .get(r.id, todayISO()) as { c: number; s: number };
-    const unfiled = db
+      .get(r.id, todayISO())) as { c: number; s: number };
+    const unfiled = (await db
       .prepare(
         `SELECT COUNT(*) c FROM (
            SELECT DISTINCT substr(issue_date,1,7) AS period FROM invoices
@@ -42,14 +42,14 @@ export async function GET(req: Request) {
              AND period NOT IN (SELECT period FROM gst_filings WHERE org_id = ? AND status = 'FILED')
          ) x`,
       )
-      .get(r.id, r.id, r.id, r.id) as { c: number };
-    const latestFiling = db
+      .get(r.id, r.id, r.id, r.id)) as { c: number };
+    const latestFiling = (await db
       .prepare(
         `SELECT period, kind, status FROM gst_filings WHERE org_id = ?
          ORDER BY period DESC, kind LIMIT 1`,
       )
-      .get(r.id) as { period: string; kind: string; status: string } | undefined;
-    const revenue90 = db
+      .get(r.id)) as { period: string; kind: string; status: string } | undefined;
+    const revenue90 = (await db
       .prepare(
         `SELECT COALESCE(SUM(total),0) s FROM invoices
          WHERE org_id = ? AND issue_date >= ? AND status != 'CANCELLED'`,
@@ -58,7 +58,7 @@ export async function GET(req: Request) {
         const dt = new Date(Number(y), Number(mo) - 1, Number(d));
         dt.setDate(dt.getDate() - 90);
         return dt.toISOString().slice(0, 10);
-      })) as { s: number };
+      }))) as { s: number };
     const health =
       overdueInv.c > 2 || unfiled.c > 2 ? 'AT_RISK' : overdueInv.c > 0 || unfiled.c > 1 ? 'ATTENTION' : 'HEALTHY';
     return {
@@ -72,7 +72,7 @@ export async function GET(req: Request) {
       health,
       can_open: roleFor(auth, r.id) === 'ACCOUNTANT' || auth.memberships.some((m) => m.org_id === r.id),
     };
-  });
+  }));
 
   return json({ clients });
 }

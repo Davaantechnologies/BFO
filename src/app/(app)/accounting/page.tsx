@@ -34,10 +34,10 @@ export default async function AccountingPage({
   const sp = await searchParams;
   const tab = TABS.some((t) => t.id === (sp.tab || 'overview')) ? sp.tab || 'overview' : 'overview';
 
-  const org = db.prepare('SELECT name FROM organizations WHERE id = ?').get(orgId) as { name: string };
+  const org = (await db.prepare('SELECT name FROM organizations WHERE id = ?').get(orgId)) as { name: string };
 
   if (tab === 'overview') {
-    const entries = listJournal(orgId, { limit: 120 });
+    const entries = (await listJournal(orgId, { limit: 120 }));
     return (
       <div>
         <PageHeader
@@ -93,11 +93,11 @@ export default async function AccountingPage({
   }
 
   if (tab === 'ledger') {
-    const accounts = db
+    const accounts = (await db
       .prepare('SELECT id, code, name, type FROM accounts WHERE org_id = ? AND is_active = 1 ORDER BY code')
-      .all(orgId) as Array<{ id: string; code: string; name: string; type: string }>;
+      .all(orgId)) as Array<{ id: string; code: string; name: string; type: string }>;
     const selected = accounts.find((a) => a.id === sp.account) || accounts[0];
-    const rows = selected ? accountLedger(orgId, selected.id) : [];
+    const rows = selected ? (await accountLedger(orgId, selected.id)) : [];
 
     return (
       <div>
@@ -151,7 +151,7 @@ export default async function AccountingPage({
   }
 
   if (tab === 'trial') {
-    const tb = trialBalance(orgId);
+    const tb = (await trialBalance(orgId));
     return (
       <div>
         <PageHeader
@@ -199,7 +199,7 @@ export default async function AccountingPage({
   }
 
   if (tab === 'pnl') {
-    const pl = profitAndLoss(orgId);
+    const pl = (await profitAndLoss(orgId));
     const margin = pl.totalIncome > 0 ? (pl.netProfit / pl.totalIncome) * 100 : 0;
     return (
       <div>
@@ -282,7 +282,7 @@ export default async function AccountingPage({
   }
 
   // balance sheet
-  const bs = balanceSheet(orgId);
+  const bs = (await balanceSheet(orgId));
   return (
     <div>
       <PageHeader

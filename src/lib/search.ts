@@ -61,7 +61,7 @@ export function tokenize(text: string): string[] {
   return (text.toLowerCase().match(/[a-z0-9]+/g) || []).filter((t) => t.length >= 2 || /\d/.test(t));
 }
 
-function rowDocs(orgId: string): SearchDoc[] {
+async function rowDocs(orgId: string): Promise<SearchDoc[]>{
   const out: SearchDoc[] = [];
 
   for (const p of PAGE_INDEX) {
@@ -76,13 +76,13 @@ function rowDocs(orgId: string): SearchDoc[] {
     });
   }
 
-  const products = db
+  const products = (await db
     .prepare(
       `SELECT p.id, p.name, p.sku, p.barcode, p.hsn_code, p.status,
                COALESCE((SELECT SUM(qty) FROM inventory_levels il WHERE il.product_id = p.id), 0) AS stock
         FROM products p WHERE p.org_id = ? LIMIT 800`,
     )
-    .all(orgId) as Array<Record<string, string | null>>;
+    .all(orgId)) as Array<Record<string, string | null>>;
   for (const p of products) {
     out.push({
       type: 'product',
@@ -102,11 +102,11 @@ function rowDocs(orgId: string): SearchDoc[] {
     });
   }
 
-  const invoices = db
+  const invoices = (await db
     .prepare(
       `SELECT id, number, customer_name, total FROM invoices WHERE org_id = ? ORDER BY issue_date DESC LIMIT 400`,
     )
-    .all(orgId) as Array<Record<string, any>>;
+    .all(orgId)) as Array<Record<string, any>>;
   for (const i of invoices) {
     out.push({
       type: 'invoice',
@@ -122,9 +122,9 @@ function rowDocs(orgId: string): SearchDoc[] {
     });
   }
 
-  const customers = db
+  const customers = (await db
     .prepare(`SELECT id, name, gstin, phone FROM customers WHERE org_id = ? LIMIT 400`)
-    .all(orgId) as Array<Record<string, string | null>>;
+    .all(orgId)) as Array<Record<string, string | null>>;
   for (const c of customers) {
     out.push({
       type: 'customer',
@@ -140,9 +140,9 @@ function rowDocs(orgId: string): SearchDoc[] {
     });
   }
 
-  const suppliers = db
+  const suppliers = (await db
     .prepare(`SELECT id, name, gstin, phone FROM suppliers WHERE org_id = ? LIMIT 400`)
-    .all(orgId) as Array<Record<string, string | null>>;
+    .all(orgId)) as Array<Record<string, string | null>>;
   for (const s of suppliers) {
     out.push({
       type: 'supplier',
@@ -158,11 +158,11 @@ function rowDocs(orgId: string): SearchDoc[] {
     });
   }
 
-  const purchases = db
+  const purchases = (await db
     .prepare(
       `SELECT id, number, supplier_name, supplier_invoice_no FROM purchases WHERE org_id = ? ORDER BY invoice_date DESC LIMIT 300`,
     )
-    .all(orgId) as Array<Record<string, string | null>>;
+    .all(orgId)) as Array<Record<string, string | null>>;
   for (const p of purchases) {
     out.push({
       type: 'purchase',
@@ -183,9 +183,9 @@ function rowDocs(orgId: string): SearchDoc[] {
 }
 
 /** BM25 (k1=1.2, b=0.75) + identifier/prefix boosts. */
-export function searchOrg(orgId: string, rawQuery: string, limit = 14): SearchResult[] {
+export async function searchOrg(orgId: string, rawQuery: string, limit = 14): Promise<SearchResult[]> {
   const query = rawQuery.trim().slice(0, 120);
-  const docs = rowDocs(orgId);
+  const docs = (await rowDocs(orgId));
   if (!query) {
     // Empty query → quick page actions
     return docs

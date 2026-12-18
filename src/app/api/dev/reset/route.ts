@@ -9,10 +9,10 @@ export async function POST(req: Request) {
   if (ctx instanceof Response) return ctx;
   if (ctx.role !== 'OWNER') return err('Only owners can reset demo data', 403);
   try {
-    runSeed();
+    (await runSeed());
   } catch (e) {
     return err(`Reset failed: ${(e as Error).message}`, 500);
   }
-  writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'DEMO_DATA_RESET', entity: 'system' });
+  (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'DEMO_DATA_RESET', entity: 'system' }));
   return json({ ok: true });
 }

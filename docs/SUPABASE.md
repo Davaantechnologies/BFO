@@ -1,7 +1,8 @@
-# Supabase — provisioning status & cutover plan
+# Supabase — provisioning status & cutover
 
-**Status (2026-12-18): schema provisioned. App runtime still on SQLite
-(deliberate — the Postgres cutover is a separate, tested follow-up).**
+**Status (2026-12-18): CUTOVER COMPLETE.** The app runs on either dialect:
+`DATABASE_URL` set → Postgres (Supabase); empty → SQLite (local/dev default).
+Both paths are covered by the full smoke suite (87/87 each).
 
 ## What exists
 
@@ -23,18 +24,38 @@ column added by `src/lib/db.ts` `addCol()` migrations (`plan`, `barcode`,
 the app's live SQLite schema exactly. Timestamps use
 `to_char(now() AT TIME ZONE 'UTC', …)` to keep SQLite's text format.
 
+## Cutover implementation (done)
+
+- **`src/lib/db.ts`** is dual-dialect: the public surface
+  (`db.prepare().get/all/run`, `db.exec`, `tx`) is fully async and identical
+  for both engines. Setting `DATABASE_URL` selects Postgres.
+- **SQL translation** (`toPostgres`): `?` → `$n` (quote/comment-aware),
+  `datetime('now')` → `to_char(now() AT TIME ZONE 'UTC', …)`, `GROUP_CONCAT`
+  → `string_agg`, `IFNULL` → `COALESCE`, `LIKE` → `ILIKE`, `rowid` → `ctid`.
+  HAVING aliases were fixed at the call sites (Postgres forbids them).
+- **Schema**: `supabase/schema.sql` is applied automatically on first use
+  (idempotent, race-safe). It is the canonical schema for fresh databases.
+- **Transactions**: `tx(fn)` binds an `AsyncLocalStorage` handle so every
+  inner query runs on the transaction's own connection/queue; nested `tx`
+  calls join the open transaction. (The SQLite path previously deadlocked
+  without this binding — fixed and regression-tested.)
+- **Money columns are `NUMERIC`** (exact): the original `REAL` (float4)
+  columns lost precision on large sums (seed balance check drifted by ₹4 at
+  ~₹13M). Migration `money_columns_real_to_numeric` applied to the live
+  project; `schema.sql` creates `NUMERIC` and carries idempotent `ALTER`s
+  for existing databases.
+- **Seeding**: `npx tsx scripts/seed.ts --force` works on both dialects
+  (books-balanced check included). On an empty database the first request
+  auto-seeds via `ensureSeeded()` (instrumentation + auth flows).
+- **Validation**: typecheck 0 errors, production build green, smoke 87/87
+  against a Postgres server (embedded PG 17) and 87/87 against SQLite.
+
 ## What still needs to happen (before go-live)
 
 1. **Reset the database password** in the Supabase dashboard (Settings →
    Database) — the password used at creation was one-shot and is not stored
-   in this repo.
-2. **App cutover SQLite → Postgres** (follow-up task):
-   - add a `pg`-backed driver behind the same query surface as `src/lib/db.ts`
-     (`plain()` rows, parameter binding, `tx()` helper),
-   - run the seed/first-run bootstrap against Postgres,
-   - set `DATABASE_URL` + `NEXT_PUBLIC_SUPABASE_URL` / keys (see `.env.example`),
-   - re-run `npm run typecheck && npm run build && npm run smoke` green.
-3. **Vercel deploy** (explicitly deferred by request — do not host yet):
+   in this repo. Then put the new password into `DATABASE_URL`.
+2. **Vercel deploy** (explicitly deferred by request — do not host yet):
    - env vars from `.env.example`, region closest to `ap-south-1`,
    - domain `gensolutions.in` → Vercel, plus `www` redirect.
 4. **Cloudinary** (free tier): create an account + *unsigned* upload preset,
@@ -47,6 +68,10 @@ the app's live SQLite schema exactly. Timestamps use
 # The canonical file:
 supabase/schema.sql
 ```
+
+For an existing database, re-running the file is safe: tables use
+`CREATE TABLE IF NOT EXISTS` and the trailing `ALTER … TYPE NUMERIC` block is
+a no-op on columns that are already `NUMERIC`.
 
 Apply changes through the Supabase connector (`create_migration` with the
 project ref above) — do not hand-edit the production database. Keep

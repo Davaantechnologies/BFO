@@ -15,7 +15,7 @@ export function ensureSeeded(): Promise<void> {
   if (!pending) {
     pending = (async () => {
       const { runSeedIfEmpty } = await import('./seed');
-      runSeedIfEmpty();
+      (await runSeedIfEmpty());
     })().catch((e) => {
       console.error('[bfo] seed failed:', e);
       pending = null;

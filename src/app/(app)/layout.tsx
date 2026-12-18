@@ -14,7 +14,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const orgId = await resolveOrgId(auth, url);
   const activeOrg = auth.memberships.find((m) => m.org_id === orgId) ?? auth.primaryOrg;
   const orgRow = orgId
-    ? (db.prepare('SELECT logo_url, trial_ends_at, onboarded_at, status FROM organizations WHERE id = ?').get(orgId) as
+    ? ((await db.prepare('SELECT logo_url, trial_ends_at, onboarded_at, status FROM organizations WHERE id = ?').get(orgId)) as
         | { logo_url?: string | null; trial_ends_at?: string | null; onboarded_at?: string | null; status?: string }
         | undefined)
     : undefined;

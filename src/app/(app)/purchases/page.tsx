@@ -34,7 +34,7 @@ export default async function PurchasesPage({
     args.push(source);
   }
   sql += ' ORDER BY p.invoice_date DESC, p.rowid DESC LIMIT 300';
-  const rows = db.prepare(sql).all(...args) as Array<Record<string, any>>;
+  const rows = (await db.prepare(sql).all(...args)) as Array<Record<string, any>>;
 
   const totals = rows.reduce(
     (acc, r) => ({

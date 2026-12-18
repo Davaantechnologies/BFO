@@ -15,15 +15,15 @@ export default async function InvoiceDesignPage() {
   const orgId = await resolveOrgId(auth, new URL('/invoice-design', 'http://internal'));
   if (!orgId) redirect('/dashboard');
 
-  const org = plain(db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId)) as Record<string, any>;
+  const org = plain((await db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId))) as Record<string, any>;
 
   // Latest invoice for a realistic preview (falls back to a sample bill)
-  const inv = db
+  const inv = (await db
     .prepare(
       `SELECT * FROM invoices WHERE org_id = ? AND status != 'DRAFT'
        ORDER BY issue_date DESC, rowid DESC LIMIT 1`,
     )
-    .get(orgId) as Record<string, any> | undefined;
+    .get(orgId)) as Record<string, any> | undefined;
 
   let invoice: Record<string, any>;
   let items: Array<Record<string, any>>;
@@ -31,7 +31,7 @@ export default async function InvoiceDesignPage() {
   if (inv) {
     invoice = plain(inv) as Record<string, any>;
     items = plain(
-      db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort').all(inv.id),
+      (await db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort').all(inv.id)),
     ) as Array<Record<string, any>>;
   } else {
     invoice = {

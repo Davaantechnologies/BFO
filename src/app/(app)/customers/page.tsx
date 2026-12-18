@@ -24,7 +24,7 @@ export default async function CustomersPage({
 
   const rows = (
     q
-      ? db
+      ? (await db
           .prepare(
             `SELECT c.*,
               (SELECT COALESCE(SUM(total - amount_paid),0) FROM invoices WHERE customer_id = c.id AND status IN ('SENT','PARTIAL')) AS balance,
@@ -33,8 +33,8 @@ export default async function CustomersPage({
              FROM customers c WHERE c.org_id = ? AND (c.name LIKE ? OR c.gstin LIKE ? OR c.phone LIKE ?)
              ORDER BY c.name`,
           )
-          .all(orgId, `%${q}%`, `%${q}%`, `%${q}%`)
-      : db
+          .all(orgId, `%${q}%`, `%${q}%`, `%${q}%`))
+      : (await db
           .prepare(
             `SELECT c.*,
               (SELECT COALESCE(SUM(total - amount_paid),0) FROM invoices WHERE customer_id = c.id AND status IN ('SENT','PARTIAL')) AS balance,
@@ -42,7 +42,7 @@ export default async function CustomersPage({
               (SELECT MAX(issue_date) FROM invoices WHERE customer_id = c.id) AS last_invoice
              FROM customers c WHERE c.org_id = ? ORDER BY c.name`,
           )
-          .all(orgId)
+          .all(orgId))
   ) as Array<Record<string, any>>;
 
   const totalBalance = rows.reduce((s, r) => s + Number(r.balance), 0);

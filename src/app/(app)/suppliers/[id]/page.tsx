@@ -20,17 +20,17 @@ export default async function SupplierDetailPage({ params }: { params: Promise<{
   if (!orgId) redirect('/dashboard');
   const { id } = await params;
 
-  const s = db.prepare('SELECT * FROM suppliers WHERE id = ? AND org_id = ?').get(id, orgId) as
+  const s = (await db.prepare('SELECT * FROM suppliers WHERE id = ? AND org_id = ?').get(id, orgId)) as
     | Record<string, any>
     | undefined;
   if (!s) notFound();
 
-  const purchases = db
+  const purchases = (await db
     .prepare(
       `SELECT *, (total - amount_paid) AS balance FROM purchases
        WHERE org_id = ? AND supplier_id = ? ORDER BY invoice_date DESC LIMIT 100`,
     )
-    .all(orgId, id) as Array<Record<string, any>>;
+    .all(orgId, id)) as Array<Record<string, any>>;
 
   const total = purchases.filter((p) => p.status !== 'CANCELLED').reduce((a, p) => a + Number(p.total), 0);
   const itc = purchases.filter((p) => p.status !== 'CANCELLED').reduce((a, p) => a + Number(p.tax_total), 0);

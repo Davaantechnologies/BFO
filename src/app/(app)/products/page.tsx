@@ -24,19 +24,19 @@ export default async function ProductsPage({
 
   const rows = (
     q
-      ? db
+      ? (await db
           .prepare(
             `SELECT p.*, COALESCE((SELECT SUM(qty) FROM inventory_levels il WHERE il.product_id = p.id), 0) AS stock
              FROM products p WHERE p.org_id = ? AND (p.name LIKE ? OR p.sku LIKE ? OR p.hsn_code LIKE ?)
              ORDER BY p.name`,
           )
-          .all(orgId, `%${q}%`, `%${q}%`, `%${q}%`)
-      : db
+          .all(orgId, `%${q}%`, `%${q}%`, `%${q}%`))
+      : (await db
           .prepare(
             `SELECT p.*, COALESCE((SELECT SUM(qty) FROM inventory_levels il WHERE il.product_id = p.id), 0) AS stock
              FROM products p WHERE p.org_id = ? ORDER BY p.name`,
           )
-          .all(orgId)
+          .all(orgId))
   ) as Array<Record<string, any>>;
 
   const stockValue = rows.reduce((s, r) => s + Number(r.stock) * Number(r.purchase_price), 0);

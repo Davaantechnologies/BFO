@@ -40,8 +40,8 @@ export async function POST(req: Request) {
     });
   }
 
-  const digest = buildBooksDigest(ctx.orgId);
-  const baseline = generateInsights(ctx.orgId)
+  const digest = (await buildBooksDigest(ctx.orgId));
+  const baseline = (await generateInsights(ctx.orgId))
     .slice(0, 6)
     .map((i) => ({ category: i.category, severity: i.severity, title: i.title, body: i.body }));
 
@@ -73,14 +73,14 @@ export async function POST(req: Request) {
     .slice(0, 6);
   if (!list.length) return err('Model returned no usable insights — try again.', 502, { code: 'AI_BAD_OUTPUT' });
 
-  writeAudit({
+  (await writeAudit({
     orgId: ctx.orgId,
     userId: ctx.auth.user.id,
     userName: ctx.auth.user.name,
     action: 'ai.insights.generate',
     entity: 'insights',
     details: { model: r.model, count: list.length },
-  });
+  }));
 
   return json({ insights: list, model: r.model, generated_at: new Date().toISOString() });
 }

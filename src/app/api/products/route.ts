@@ -10,19 +10,19 @@ export async function GET(req: Request) {
   const q = ctx.url.searchParams.get('q') || '';
   const rows = (
     q
-      ? db
+      ? (await db
           .prepare(
             `SELECT p.*, COALESCE((SELECT SUM(qty) FROM inventory_levels il WHERE il.product_id = p.id), 0) AS stock
              FROM products p WHERE p.org_id = ? AND (p.name LIKE ? OR p.sku LIKE ? OR p.hsn_code LIKE ? OR p.barcode LIKE ?)
              ORDER BY p.name`,
           )
-          .all(ctx.orgId, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`)
-      : db
+          .all(ctx.orgId, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`))
+      : (await db
           .prepare(
             `SELECT p.*, COALESCE((SELECT SUM(qty) FROM inventory_levels il WHERE il.product_id = p.id), 0) AS stock
              FROM products p WHERE p.org_id = ? ORDER BY p.name`,
           )
-          .all(ctx.orgId)
+          .all(ctx.orgId))
   ) as Array<Record<string, unknown>>;
   return json({ products: rows });
 }
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
   const b = await readJson(req);
   if (!b.name || !b.sku) return err('Name and SKU are required', 422);
   const sku = String(b.sku).trim().toUpperCase();
-  const dup = db.prepare('SELECT id FROM products WHERE org_id = ? AND sku = ?').get(ctx.orgId, sku);
+  const dup = (await db.prepare('SELECT id FROM products WHERE org_id = ? AND sku = ?').get(ctx.orgId, sku));
   if (dup) return err(`SKU ${sku} already exists`, 409);
 
   let imageUrl = b.image_url || null;
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
   }
 
   const id = newId('prd');
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO products (id, org_id, sku, name, description, hsn_code, unit, gst_rate, sale_price,
        purchase_price, opening_stock, reorder_level, image_url, barcode)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -64,23 +64,23 @@ export async function POST(req: Request) {
     Number(b.reorder_level) || 0,
     imageUrl,
     b.barcode ? String(b.barcode).trim().toUpperCase().slice(0, 32) : null,
-  );
+  ));
   // opening stock into default warehouse
   const opening = Number(b.opening_stock) || 0;
   if (opening > 0) {
-    const wh = db
+    const wh = (await db
       .prepare('SELECT id FROM warehouses WHERE org_id = ? ORDER BY is_default DESC LIMIT 1')
-      .get(ctx.orgId) as { id: string } | undefined;
+      .get(ctx.orgId)) as { id: string } | undefined;
     if (wh) {
-      db.prepare(
+      (await db.prepare(
         'INSERT INTO inventory_levels (id, org_id, product_id, warehouse_id, qty) VALUES (?, ?, ?, ?, ?)',
-      ).run(newId('inv'), ctx.orgId, id, wh.id, opening);
-      db.prepare(
+      ).run(newId('inv'), ctx.orgId, id, wh.id, opening));
+      (await db.prepare(
         `INSERT INTO stock_moves (id, org_id, product_id, warehouse_id, delta, reason, note, created_by)
          VALUES (?, ?, ?, ?, ?, 'OPENING', 'Opening balance', ?)`,
-      ).run(newId('sm'), ctx.orgId, id, wh.id, opening, ctx.auth.user.id);
+      ).run(newId('sm'), ctx.orgId, id, wh.id, opening, ctx.auth.user.id));
     }
   }
-  writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'PRODUCT_CREATED', entity: 'product', entityId: id, details: { sku, name: b.name } });
+  (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'PRODUCT_CREATED', entity: 'product', entityId: id, details: { sku, name: b.name } }));
   return json({ id }, 201);
 }

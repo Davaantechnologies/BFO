@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS customers (
   phone      TEXT,
   contact    TEXT,
   credit_days INTEGER NOT NULL DEFAULT 30,
-  opening_balance REAL NOT NULL DEFAULT 0,
+  opening_balance NUMERIC NOT NULL DEFAULT 0,
   notes      TEXT,
   created_at TEXT NOT NULL DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
 );
@@ -100,7 +100,7 @@ CREATE TABLE IF NOT EXISTS suppliers (
   phone      TEXT,
   contact    TEXT,
   credit_days INTEGER NOT NULL DEFAULT 30,
-  opening_balance REAL NOT NULL DEFAULT 0,
+  opening_balance NUMERIC NOT NULL DEFAULT 0,
   notes      TEXT,
   created_at TEXT NOT NULL DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
 );
@@ -115,11 +115,11 @@ CREATE TABLE IF NOT EXISTS products (
   description    TEXT,
   hsn_code       TEXT,
   unit           TEXT NOT NULL DEFAULT 'PCS',
-  gst_rate       REAL NOT NULL DEFAULT 18,
-  sale_price     REAL NOT NULL DEFAULT 0,
-  purchase_price REAL NOT NULL DEFAULT 0,
-  opening_stock  REAL NOT NULL DEFAULT 0,
-  reorder_level  REAL NOT NULL DEFAULT 0,
+  gst_rate       NUMERIC NOT NULL DEFAULT 18,
+  sale_price     NUMERIC NOT NULL DEFAULT 0,
+  purchase_price NUMERIC NOT NULL DEFAULT 0,
+  opening_stock  NUMERIC NOT NULL DEFAULT 0,
+  reorder_level  NUMERIC NOT NULL DEFAULT 0,
   image_url      TEXT,
   status         TEXT NOT NULL DEFAULT 'ACTIVE',
   created_at     TEXT NOT NULL DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS inventory_levels (
   org_id        TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   product_id    TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   warehouse_id  TEXT NOT NULL REFERENCES warehouses(id) ON DELETE CASCADE,
-  qty           REAL NOT NULL DEFAULT 0,
+  qty           NUMERIC NOT NULL DEFAULT 0,
   UNIQUE (product_id, warehouse_id)
 );
 
@@ -149,7 +149,7 @@ CREATE TABLE IF NOT EXISTS stock_moves (
   org_id       TEXT NOT NULL,
   product_id   TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   warehouse_id TEXT REFERENCES warehouses(id) ON DELETE SET NULL,
-  delta        REAL NOT NULL,
+  delta        NUMERIC NOT NULL,
   reason       TEXT NOT NULL, -- OPENING | PURCHASE | SALE | ADJUSTMENT | RETURN
   ref_type     TEXT,
   ref_id       TEXT,
@@ -172,12 +172,12 @@ CREATE TABLE IF NOT EXISTS invoices (
   pos_state_name TEXT,
   reverse_charge  INTEGER NOT NULL DEFAULT 0,
   status         TEXT NOT NULL DEFAULT 'DRAFT', -- DRAFT | SENT | PAID | CANCELLED
-  subtotal       REAL NOT NULL DEFAULT 0,
-  discount_total REAL NOT NULL DEFAULT 0,
-  tax_total      REAL NOT NULL DEFAULT 0,
-  round_off      REAL NOT NULL DEFAULT 0,
-  total          REAL NOT NULL DEFAULT 0,
-  amount_paid    REAL NOT NULL DEFAULT 0,
+  subtotal       NUMERIC NOT NULL DEFAULT 0,
+  discount_total NUMERIC NOT NULL DEFAULT 0,
+  tax_total      NUMERIC NOT NULL DEFAULT 0,
+  round_off      NUMERIC NOT NULL DEFAULT 0,
+  total          NUMERIC NOT NULL DEFAULT 0,
+  amount_paid    NUMERIC NOT NULL DEFAULT 0,
   notes          TEXT,
   terms          TEXT,
   created_by     TEXT,
@@ -194,13 +194,13 @@ CREATE TABLE IF NOT EXISTS invoice_items (
   description TEXT NOT NULL,
   hsn_code    TEXT,
   unit        TEXT NOT NULL DEFAULT 'PCS',
-  qty         REAL NOT NULL,
-  unit_price  REAL NOT NULL,
-  discount_pct REAL NOT NULL DEFAULT 0,
-  gst_rate    REAL NOT NULL DEFAULT 0,
-  line_net    REAL NOT NULL DEFAULT 0,
-  tax_amount  REAL NOT NULL DEFAULT 0,
-  line_total  REAL NOT NULL DEFAULT 0,
+  qty         NUMERIC NOT NULL,
+  unit_price  NUMERIC NOT NULL,
+  discount_pct NUMERIC NOT NULL DEFAULT 0,
+  gst_rate    NUMERIC NOT NULL DEFAULT 0,
+  line_net    NUMERIC NOT NULL DEFAULT 0,
+  tax_amount  NUMERIC NOT NULL DEFAULT 0,
+  line_total  NUMERIC NOT NULL DEFAULT 0,
   sort        INTEGER NOT NULL DEFAULT 0
 );
 
@@ -213,7 +213,7 @@ CREATE TABLE IF NOT EXISTS payments (
   party_name  TEXT NOT NULL,
   invoice_id  TEXT REFERENCES invoices(id) ON DELETE SET NULL,
   purchase_id TEXT,
-  amount      REAL NOT NULL,
+  amount      NUMERIC NOT NULL,
   mode        TEXT NOT NULL DEFAULT 'BANK', -- CASH | BANK | UPI | CHEQUE | CARD
   ref_no      TEXT,
   paid_date   TEXT NOT NULL,
@@ -235,12 +235,12 @@ CREATE TABLE IF NOT EXISTS purchases (
   due_date        TEXT,
   status          TEXT NOT NULL DEFAULT 'RECEIVED', -- RECEIVED | PAID | CANCELLED
   source          TEXT NOT NULL DEFAULT 'MANUAL',  -- MANUAL | OCR
-  ocr_confidence  REAL,
-  subtotal        REAL NOT NULL DEFAULT 0,
-  tax_total       REAL NOT NULL DEFAULT 0,
-  round_off       REAL NOT NULL DEFAULT 0,
-  total           REAL NOT NULL DEFAULT 0,
-  amount_paid     REAL NOT NULL DEFAULT 0,
+  ocr_confidence  NUMERIC,
+  subtotal        NUMERIC NOT NULL DEFAULT 0,
+  tax_total       NUMERIC NOT NULL DEFAULT 0,
+  round_off       NUMERIC NOT NULL DEFAULT 0,
+  total           NUMERIC NOT NULL DEFAULT 0,
+  amount_paid     NUMERIC NOT NULL DEFAULT 0,
   notes           TEXT,
   raw_text        TEXT,
   created_by      TEXT,
@@ -256,12 +256,12 @@ CREATE TABLE IF NOT EXISTS purchase_items (
   description TEXT NOT NULL,
   hsn_code    TEXT,
   unit        TEXT NOT NULL DEFAULT 'PCS',
-  qty         REAL NOT NULL,
-  unit_price  REAL NOT NULL,
-  gst_rate    REAL NOT NULL DEFAULT 0,
-  line_net    REAL NOT NULL DEFAULT 0,
-  tax_amount  REAL NOT NULL DEFAULT 0,
-  line_total  REAL NOT NULL DEFAULT 0,
+  qty         NUMERIC NOT NULL,
+  unit_price  NUMERIC NOT NULL,
+  gst_rate    NUMERIC NOT NULL DEFAULT 0,
+  line_net    NUMERIC NOT NULL DEFAULT 0,
+  tax_amount  NUMERIC NOT NULL DEFAULT 0,
+  line_total  NUMERIC NOT NULL DEFAULT 0,
   sort        INTEGER NOT NULL DEFAULT 0
 );
 
@@ -294,8 +294,8 @@ CREATE TABLE IF NOT EXISTS journal_lines (
   id         TEXT PRIMARY KEY,
   entry_id   TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
   account_id TEXT NOT NULL REFERENCES accounts(id),
-  debit      REAL NOT NULL DEFAULT 0,
-  credit     REAL NOT NULL DEFAULT 0,
+  debit      NUMERIC NOT NULL DEFAULT 0,
+  credit     NUMERIC NOT NULL DEFAULT 0,
   party_type TEXT,
   party_id   TEXT
 );
@@ -310,11 +310,11 @@ CREATE TABLE IF NOT EXISTS gstr2b_records (
   supplier_name  TEXT,
   invoice_no     TEXT NOT NULL,
   invoice_date   TEXT NOT NULL,
-  taxable_value  REAL NOT NULL,
-  cgst           REAL NOT NULL DEFAULT 0,
-  sgst           REAL NOT NULL DEFAULT 0,
-  igst           REAL NOT NULL DEFAULT 0,
-  total_tax      REAL NOT NULL DEFAULT 0,
+  taxable_value  NUMERIC NOT NULL,
+  cgst           NUMERIC NOT NULL DEFAULT 0,
+  sgst           NUMERIC NOT NULL DEFAULT 0,
+  igst           NUMERIC NOT NULL DEFAULT 0,
+  total_tax      NUMERIC NOT NULL DEFAULT 0,
   source         TEXT NOT NULL DEFAULT 'GSTR2B'
 );
 
@@ -356,7 +356,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   spent_date       TEXT NOT NULL,
   category_code    TEXT NOT NULL,          -- chart-of-accounts code 5100..5900
   category_name    TEXT NOT NULL,
-  amount           REAL NOT NULL,
+  amount           NUMERIC NOT NULL,
   mode             TEXT NOT NULL DEFAULT 'CASH',  -- CASH | BANK | UPI
   payee            TEXT,
   note             TEXT,
@@ -412,3 +412,51 @@ ALTER TABLE organizations ADD COLUMN IF NOT EXISTS onboarded_at TEXT;
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS industry TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_superadmin INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ACTIVE';
+
+-- ---------------------------------------------------------------------------
+-- Money/quantity columns: REAL (float4) loses precision on large sums.
+-- NUMERIC is exact. Idempotent: converting an already-NUMERIC column is a no-op.
+-- ---------------------------------------------------------------------------
+ALTER TABLE customers ALTER COLUMN opening_balance TYPE NUMERIC USING opening_balance::NUMERIC;
+ALTER TABLE suppliers ALTER COLUMN opening_balance TYPE NUMERIC USING opening_balance::NUMERIC;
+ALTER TABLE products ALTER COLUMN gst_rate TYPE NUMERIC USING gst_rate::NUMERIC;
+ALTER TABLE products ALTER COLUMN sale_price TYPE NUMERIC USING sale_price::NUMERIC;
+ALTER TABLE products ALTER COLUMN purchase_price TYPE NUMERIC USING purchase_price::NUMERIC;
+ALTER TABLE products ALTER COLUMN opening_stock TYPE NUMERIC USING opening_stock::NUMERIC;
+ALTER TABLE products ALTER COLUMN reorder_level TYPE NUMERIC USING reorder_level::NUMERIC;
+ALTER TABLE inventory_levels ALTER COLUMN qty TYPE NUMERIC USING qty::NUMERIC;
+ALTER TABLE stock_moves ALTER COLUMN delta TYPE NUMERIC USING delta::NUMERIC;
+ALTER TABLE invoices ALTER COLUMN subtotal TYPE NUMERIC USING subtotal::NUMERIC;
+ALTER TABLE invoices ALTER COLUMN discount_total TYPE NUMERIC USING discount_total::NUMERIC;
+ALTER TABLE invoices ALTER COLUMN tax_total TYPE NUMERIC USING tax_total::NUMERIC;
+ALTER TABLE invoices ALTER COLUMN round_off TYPE NUMERIC USING round_off::NUMERIC;
+ALTER TABLE invoices ALTER COLUMN total TYPE NUMERIC USING total::NUMERIC;
+ALTER TABLE invoices ALTER COLUMN amount_paid TYPE NUMERIC USING amount_paid::NUMERIC;
+ALTER TABLE invoice_items ALTER COLUMN qty TYPE NUMERIC USING qty::NUMERIC;
+ALTER TABLE invoice_items ALTER COLUMN unit_price TYPE NUMERIC USING unit_price::NUMERIC;
+ALTER TABLE invoice_items ALTER COLUMN discount_pct TYPE NUMERIC USING discount_pct::NUMERIC;
+ALTER TABLE invoice_items ALTER COLUMN gst_rate TYPE NUMERIC USING gst_rate::NUMERIC;
+ALTER TABLE invoice_items ALTER COLUMN line_net TYPE NUMERIC USING line_net::NUMERIC;
+ALTER TABLE invoice_items ALTER COLUMN tax_amount TYPE NUMERIC USING tax_amount::NUMERIC;
+ALTER TABLE invoice_items ALTER COLUMN line_total TYPE NUMERIC USING line_total::NUMERIC;
+ALTER TABLE payments ALTER COLUMN amount TYPE NUMERIC USING amount::NUMERIC;
+ALTER TABLE purchases ALTER COLUMN ocr_confidence TYPE NUMERIC USING ocr_confidence::NUMERIC;
+ALTER TABLE purchases ALTER COLUMN subtotal TYPE NUMERIC USING subtotal::NUMERIC;
+ALTER TABLE purchases ALTER COLUMN tax_total TYPE NUMERIC USING tax_total::NUMERIC;
+ALTER TABLE purchases ALTER COLUMN round_off TYPE NUMERIC USING round_off::NUMERIC;
+ALTER TABLE purchases ALTER COLUMN total TYPE NUMERIC USING total::NUMERIC;
+ALTER TABLE purchases ALTER COLUMN amount_paid TYPE NUMERIC USING amount_paid::NUMERIC;
+ALTER TABLE purchase_items ALTER COLUMN qty TYPE NUMERIC USING qty::NUMERIC;
+ALTER TABLE purchase_items ALTER COLUMN unit_price TYPE NUMERIC USING unit_price::NUMERIC;
+ALTER TABLE purchase_items ALTER COLUMN gst_rate TYPE NUMERIC USING gst_rate::NUMERIC;
+ALTER TABLE purchase_items ALTER COLUMN line_net TYPE NUMERIC USING line_net::NUMERIC;
+ALTER TABLE purchase_items ALTER COLUMN tax_amount TYPE NUMERIC USING tax_amount::NUMERIC;
+ALTER TABLE purchase_items ALTER COLUMN line_total TYPE NUMERIC USING line_total::NUMERIC;
+ALTER TABLE journal_lines ALTER COLUMN debit TYPE NUMERIC USING debit::NUMERIC;
+ALTER TABLE journal_lines ALTER COLUMN credit TYPE NUMERIC USING credit::NUMERIC;
+ALTER TABLE gstr2b_records ALTER COLUMN taxable_value TYPE NUMERIC USING taxable_value::NUMERIC;
+ALTER TABLE gstr2b_records ALTER COLUMN cgst TYPE NUMERIC USING cgst::NUMERIC;
+ALTER TABLE gstr2b_records ALTER COLUMN sgst TYPE NUMERIC USING sgst::NUMERIC;
+ALTER TABLE gstr2b_records ALTER COLUMN igst TYPE NUMERIC USING igst::NUMERIC;
+ALTER TABLE gstr2b_records ALTER COLUMN total_tax TYPE NUMERIC USING total_tax::NUMERIC;
+ALTER TABLE expenses ALTER COLUMN amount TYPE NUMERIC USING amount::NUMERIC;

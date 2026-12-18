@@ -18,20 +18,20 @@ export async function GET(req: Request) {
   const fmt = checkFormat(code);
   if (!fmt.valid && fmt.reason) return err(fmt.reason, 422);
 
-  const byBarcode = db
+  const byBarcode = (await db
     .prepare(
       `SELECT p.*, COALESCE((SELECT SUM(qty) FROM inventory_levels il WHERE il.product_id = p.id), 0) AS stock
        FROM products p WHERE p.org_id = ? AND p.barcode = ? LIMIT 1`,
     )
-    .get(ctx.orgId, code) as Record<string, unknown> | undefined;
+    .get(ctx.orgId, code)) as Record<string, unknown> | undefined;
   if (byBarcode) return json({ product: byBarcode, match: 'barcode', format: fmt.format });
 
-  const bySku = db
+  const bySku = (await db
     .prepare(
       `SELECT p.*, COALESCE((SELECT SUM(qty) FROM inventory_levels il WHERE il.product_id = p.id), 0) AS stock
        FROM products p WHERE p.org_id = ? AND p.sku = ? LIMIT 1`,
     )
-    .get(ctx.orgId, String(code).toUpperCase()) as Record<string, unknown> | undefined;
+    .get(ctx.orgId, String(code).toUpperCase())) as Record<string, unknown> | undefined;
   if (bySku) return json({ product: bySku, match: 'sku', format: fmt.format });
 
   return json({ product: null, match: null, format: fmt.format });

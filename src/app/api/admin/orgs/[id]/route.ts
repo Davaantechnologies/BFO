@@ -9,22 +9,22 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const g = await guardAdmin(req);
   if (g instanceof Response) return g;
   const { id } = await ctx.params;
-  const org = db.prepare(`SELECT * FROM organizations WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+  const org = (await db.prepare(`SELECT * FROM organizations WHERE id = ?`).get(id)) as Record<string, unknown> | undefined;
   if (!org) return err('Workspace not found', 404);
-  const members = db
+  const members = (await db
     .prepare(
       `SELECT m.role, m.status AS membership_status, m.joined_at,
               u.id, u.name, u.email, u.type, u.title, u.status, u.is_superadmin
        FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.org_id = ? ORDER BY m.joined_at`,
     )
-    .all(id) as Array<Record<string, unknown>>;
-  const invoices = db
+    .all(id)) as Array<Record<string, unknown>>;
+  const invoices = (await db
     .prepare(`SELECT id, number AS invoice_number, customer_name, total AS grand_total, status, issue_date AS invoice_date FROM invoices WHERE org_id = ? ORDER BY issue_date DESC LIMIT 10`)
-    .all(id) as Array<Record<string, unknown>>;
-  const activity = db
+    .all(id)) as Array<Record<string, unknown>>;
+  const activity = (await db
     .prepare(`SELECT action, entity, user_name, created_at FROM audit_logs WHERE org_id = ? ORDER BY created_at DESC LIMIT 15`)
-    .all(id) as Array<Record<string, unknown>>;
+    .all(id)) as Array<Record<string, unknown>>;
   return json({ org, members, invoices, activity });
 }
 
@@ -36,7 +36,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   const g = await guardAdmin(req);
   if (g instanceof Response) return g;
   const { id } = await ctx.params;
-  const org = db.prepare('SELECT id, name, status, plan FROM organizations WHERE id = ?').get(id) as
+  const org = (await db.prepare('SELECT id, name, status, plan FROM organizations WHERE id = ?').get(id)) as
     | { id: string; name: string; status: string; plan: string }
     | undefined;
   if (!org) return err('Workspace not found', 404);
@@ -46,34 +46,34 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (typeof body.status === 'string') {
     const status = body.status.toUpperCase();
     if (!['ACTIVE', 'SUSPENDED'].includes(status)) return err('status must be ACTIVE or SUSPENDED', 422);
-    db.prepare('UPDATE organizations SET status = ? WHERE id = ?').run(status, id);
-    writeAudit({
+    (await db.prepare('UPDATE organizations SET status = ? WHERE id = ?').run(status, id));
+    (await writeAudit({
       orgId: id,
       userId: auth.user.id,
       userName: auth.user.name,
       action: status === 'SUSPENDED' ? 'ORG_SUSPENDED' : 'ORG_REACTIVATED',
       entity: 'organization',
       entityId: id,
-    });
+    }));
     return json({ ok: true, status });
   }
   if (typeof body.plan !== 'undefined') {
     const plan = normalizePlan(body.plan);
     if (!plan) return err('Invalid plan (GO | PLUS | PRO)', 422);
-    db.prepare('UPDATE organizations SET plan = ? WHERE id = ?').run(plan, id);
-    writeAudit({ orgId: id, userId: auth.user.id, userName: auth.user.name, action: 'PLAN_SET', entity: 'organization', entityId: id });
+    (await db.prepare('UPDATE organizations SET plan = ? WHERE id = ?').run(plan, id));
+    (await writeAudit({ orgId: id, userId: auth.user.id, userName: auth.user.name, action: 'PLAN_SET', entity: 'organization', entityId: id }));
     return json({ ok: true, plan });
   }
   if (typeof body.trialDays === 'number') {
     if (body.trialDays < -3650 || body.trialDays > 3650) return err('trialDays out of range', 422);
     const d = new Date();
     d.setDate(d.getDate() + body.trialDays);
-    db.prepare('UPDATE organizations SET trial_ends_at = ? WHERE id = ?').run(d.toISOString(), id);
-    writeAudit({ orgId: id, userId: auth.user.id, userName: auth.user.name, action: 'TRIAL_EXTENDED', entity: 'organization', entityId: id });
+    (await db.prepare('UPDATE organizations SET trial_ends_at = ? WHERE id = ?').run(d.toISOString(), id));
+    (await writeAudit({ orgId: id, userId: auth.user.id, userName: auth.user.name, action: 'TRIAL_EXTENDED', entity: 'organization', entityId: id }));
     return json({ ok: true, trial_ends_at: d.toISOString() });
   }
   if (body.clearTrial === true) {
-    db.prepare('UPDATE organizations SET trial_ends_at = NULL WHERE id = ?').run(id);
+    (await db.prepare('UPDATE organizations SET trial_ends_at = NULL WHERE id = ?').run(id));
     return json({ ok: true, trial_ends_at: null });
   }
   return err('Nothing to update', 422);

@@ -30,10 +30,10 @@ export default async function DashboardPage({
   const sp = await searchParams;
   void sp;
 
-  const org = db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId) as Record<string, any>;
+  const org = (await db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId)) as Record<string, any>;
   const today = todayISO();
 
-  const k = db
+  const k = (await db
     .prepare(
       `SELECT
         (SELECT COALESCE(SUM(total),0) FROM invoices WHERE org_id = ? AND issue_date >= ? AND status != 'CANCELLED') AS revenue_30,
@@ -43,55 +43,55 @@ export default async function DashboardPage({
         (SELECT COALESCE(SUM(total - amount_paid),0) FROM invoices WHERE org_id = ? AND status IN ('SENT','PARTIAL') AND due_date < ?) AS overdue_amount,
         (SELECT COUNT(*) FROM invoices WHERE org_id = ? AND status = 'DRAFT') AS drafts`,
     )
-    .get(orgId, daysAgo(30), orgId, orgId, orgId, today, orgId, today, orgId) as Record<string, number>;
+    .get(orgId, daysAgo(30), orgId, orgId, orgId, today, orgId, today, orgId)) as Record<string, number>;
 
-  const cash = db
+  const cash = (await db
     .prepare(
       `SELECT COALESCE((SELECT SUM(jl.debit - jl.credit) FROM journal_lines jl
         JOIN journal_entries je ON je.id = jl.entry_id
         JOIN accounts a ON a.id = jl.account_id
         WHERE je.org_id = ? AND a.code IN ('1000','1010')), 0) AS cash`,
     )
-    .get(orgId) as { cash: number };
+    .get(orgId)) as { cash: number };
 
-  const gst = db
+  const gst = (await db
     .prepare(
       `SELECT
         (SELECT COALESCE(SUM(tax_total),0) FROM invoices WHERE org_id = ? AND substr(issue_date,1,7) = ? AND status IN ('SENT','PAID','PARTIAL')) AS output,
         (SELECT COALESCE(SUM(tax_total),0) FROM purchases WHERE org_id = ? AND substr(invoice_date,1,7) = ? AND status != 'CANCELLED') AS input`,
     )
-    .get(orgId, today.slice(0, 7), orgId, today.slice(0, 7)) as { output: number; input: number };
+    .get(orgId, today.slice(0, 7), orgId, today.slice(0, 7))) as { output: number; input: number };
 
-  const stock = db
+  const stock = (await db
     .prepare(
       `SELECT COALESCE(SUM(il.qty * p.purchase_price), 0) AS value FROM inventory_levels il
        JOIN products p ON p.id = il.product_id WHERE il.org_id = ?`,
     )
-    .get(orgId) as { value: number };
+    .get(orgId)) as { value: number };
 
-  const lowStock = db
+  const lowStock = (await db
     .prepare(
       `SELECT p.sku, p.name, p.reorder_level, COALESCE(SUM(il.qty),0) AS stock
        FROM products p LEFT JOIN inventory_levels il ON il.product_id = p.id
        WHERE p.org_id = ? AND p.reorder_level > 0
-       GROUP BY p.id HAVING stock <= p.reorder_level ORDER BY stock LIMIT 5`,
+       GROUP BY p.id HAVING COALESCE(SUM(il.qty),0) <= p.reorder_level ORDER BY stock LIMIT 5`,
     )
-    .all(orgId) as Array<{ sku: string; name: string; reorder_level: number; stock: number }>;
+    .all(orgId)) as Array<{ sku: string; name: string; reorder_level: number; stock: number }>;
 
-  const series = monthlySeries(orgId, 6);
-  const recent = db
+  const series = (await monthlySeries(orgId, 6));
+  const recent = (await db
     .prepare(
       `SELECT id, number, customer_name, issue_date, due_date, status, total, amount_paid
        FROM invoices WHERE org_id = ? ORDER BY issue_date DESC, rowid DESC LIMIT 7`,
     )
-    .all(orgId) as Array<Record<string, any>>;
+    .all(orgId)) as Array<Record<string, any>>;
 
-  const openInv = db
+  const openInv = (await db
     .prepare(
       `SELECT due_date, total - amount_paid AS due FROM invoices
        WHERE org_id = ? AND status IN ('SENT','PARTIAL') AND due_date IS NOT NULL`,
     )
-    .all(orgId) as Array<{ due_date: string; due: number }>;
+    .all(orgId)) as Array<{ due_date: string; due: number }>;
   const aging = { current: 0, d30: 0, d60: 0, d90: 0 };
   for (const i of openInv) {
     const late = Math.round(
@@ -103,23 +103,23 @@ export default async function DashboardPage({
     else aging.d90 += i.due;
   }
 
-  const topCustomers = db
+  const topCustomers = (await db
     .prepare(
       `SELECT customer_name, SUM(total) AS total FROM invoices
        WHERE org_id = ? AND issue_date >= ? AND status != 'CANCELLED'
        GROUP BY customer_name ORDER BY total DESC LIMIT 5`,
     )
-    .all(orgId, daysAgo(90)) as Array<{ customer_name: string; total: number }>;
+    .all(orgId, daysAgo(90))) as Array<{ customer_name: string; total: number }>;
 
-  const tasks = db
+  const tasks = (await db
     .prepare(
       `SELECT id, title, priority, status, due_date FROM tasks
        WHERE org_id = ? AND status != 'DONE'
        ORDER BY CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date LIMIT 4`,
     )
-    .all(orgId) as Array<Record<string, any>>;
+    .all(orgId)) as Array<Record<string, any>>;
 
-  const setup = db
+  const setup = (await db
     .prepare(
       `SELECT
         (SELECT COUNT(*) FROM products WHERE org_id = ?) products,
@@ -128,7 +128,7 @@ export default async function DashboardPage({
         (SELECT COUNT(*) FROM memberships WHERE org_id = ?) members,
         (SELECT COALESCE(gstin,'') FROM organizations WHERE id = ?) gstin`,
     )
-    .get(orgId, orgId, orgId, orgId, orgId) as Record<string, any>;
+    .get(orgId, orgId, orgId, orgId, orgId)) as Record<string, any>;
 
   const setupSteps = [
     { done: setup.products > 0, label: 'Add your first product', href: '/products/new' },
@@ -139,7 +139,7 @@ export default async function DashboardPage({
   ];
   const setupPending = setupSteps.filter((x) => !x.done);
 
-  const insights = generateInsights(orgId).slice(0, 4);
+  const insights = (await generateInsights(orgId)).slice(0, 4);
   const gstNet = round2(gst.output - gst.input);
   const ar = k.receivables;
   const totalAging = aging.current + aging.d30 + aging.d60 + aging.d90 || 1;

@@ -17,9 +17,9 @@ export interface NotifyInput {
 }
 
 /** Best-effort insert; swallows duplicates (dedupe_key) and errors. */
-export function notify(input: NotifyInput): void {
+export async function notify(input: NotifyInput): Promise<void>{
   try {
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO notifications (id, org_id, user_id, type, title, body, link, dedupe_key)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
@@ -31,7 +31,7 @@ export function notify(input: NotifyInput): void {
       input.body.slice(0, 500),
       input.link ?? null,
       input.dedupeKey ?? null,
-    );
+    ));
   } catch {
     /* duplicate or transient — ignore */
   }
@@ -41,76 +41,76 @@ export function notify(input: NotifyInput): void {
  * Lazy daily/monthly signals, generated at most once per period per org
  * (guarded by dedupe_key unique index). Called from GET /api/notifications.
  */
-export function ensureSignals(orgId: string): void {
+export async function ensureSignals(orgId: string): Promise<void>{
   const today = todayISO();
 
   // Overdue receivables — one per day
-  const overdue = db
+  const overdue = (await db
     .prepare(
       `SELECT COUNT(*) c, COALESCE(SUM(total - amount_paid),0) amt FROM invoices
        WHERE org_id = ? AND status IN ('SENT','PARTIAL') AND due_date IS NOT NULL AND due_date < ?`,
     )
-    .get(orgId, today) as { c: number; amt: number };
+    .get(orgId, today)) as { c: number; amt: number };
   if (overdue.c > 0) {
-    notify({
+    (await notify({
       orgId,
       type: 'OVERDUE',
       title: `${overdue.c} invoice${overdue.c > 1 ? 's are' : ' is'} past due`,
       body: `₹${round2(overdue.amt)} of receivables is overdue. Send reminders from Invoices.`,
       link: '/invoices?status=OVERDUE',
       dedupeKey: `overdue:${today}`,
-    });
+    }));
   }
 
   // GST payable for the current month — one per month (from the 10th)
   if (Number(today.slice(8, 10)) >= 10) {
-    const gst = db
+    const gst = (await db
       .prepare(
         `SELECT
           (SELECT COALESCE(SUM(tax_total),0) FROM invoices WHERE org_id = ? AND substr(issue_date,1,7) = ? AND status IN ('SENT','PAID','PARTIAL')) -
           (SELECT COALESCE(SUM(tax_total),0) FROM purchases WHERE org_id = ? AND substr(invoice_date,1,7) = ? AND status != 'CANCELLED') AS net`,
       )
-      .get(orgId, today.slice(0, 7), orgId, today.slice(0, 7)) as { net: number };
+      .get(orgId, today.slice(0, 7), orgId, today.slice(0, 7))) as { net: number };
     if (gst.net > 0) {
-      notify({
+      (await notify({
         orgId,
         type: 'GST_DUE',
         title: 'GST payable this month',
         body: `Net GST payable for ${today.slice(0, 7)} is ₹${round2(gst.net)}. Review GSTR-3B working in GST & Compliance.`,
         link: '/gst',
         dedupeKey: `gst:${today.slice(0, 7)}`,
-      });
+      }));
     }
   }
 }
 
 /** True when any of the given products is at/below its reorder level. */
-export function notifyLowStockIfAny(
+export async function notifyLowStockIfAny(
   orgId: string,
   productIds: Array<string | null>,
   refNote: string,
-): void {
+): Promise<void>{
   const ids = [...new Set(productIds.filter((x): x is string => !!x))];
   if (!ids.length) return;
   try {
     const placeholders = ids.map(() => '?').join(',');
-    const low = db
+    const low = (await db
       .prepare(
         `SELECT p.id, p.name, p.reorder_level, COALESCE(SUM(il.qty),0) AS stock
          FROM products p LEFT JOIN inventory_levels il ON il.product_id = p.id
          WHERE p.org_id = ? AND p.id IN (${placeholders}) AND p.reorder_level > 0
-         GROUP BY p.id HAVING stock <= p.reorder_level`,
+         GROUP BY p.id HAVING COALESCE(SUM(il.qty),0) <= p.reorder_level`,
       )
-      .all(orgId, ...ids) as Array<{ id: string; name: string; stock: number }>;
+      .all(orgId, ...ids)) as Array<{ id: string; name: string; stock: number }>;
     for (const p of low.slice(0, 3)) {
-      notify({
+      (await notify({
         orgId,
         type: 'LOW_STOCK',
         title: `Low stock: ${p.name}`,
         body: `${p.stock} left (at/below reorder level). ${refNote}`,
         link: '/inventory',
         dedupeKey: `low:${p.id}:${todayISO()}`,
-      });
+      }));
     }
   } catch {
     /* best-effort */

@@ -38,11 +38,11 @@ export async function POST(req: Request) {
         .filter((m: HistoryMsg) => m.content.trim())
     : [];
 
-  const org = db
+  const org = (await db
     .prepare('SELECT name, gstin, state_name FROM organizations WHERE id = ?')
-    .get(ctx.orgId) as { name: string; gstin: string | null; state_name: string } | undefined;
+    .get(ctx.orgId)) as { name: string; gstin: string | null; state_name: string } | undefined;
 
-  const digest = buildBooksDigest(ctx.orgId);
+  const digest = (await buildBooksDigest(ctx.orgId));
 
   const system = [
     `You are the AI assistant inside BFO, the business finance OS used by ${org?.name ?? 'the company'} (GSTIN ${org?.gstin ?? 'n/a'}, ${org?.state_name ?? 'India'}).`,
@@ -65,14 +65,14 @@ export async function POST(req: Request) {
   });
   if (!r.ok) return err(r.error, 502, { code: 'AI_UPSTREAM' });
 
-  writeAudit({
+  (await writeAudit({
     orgId: ctx.orgId,
     userId: ctx.auth.user.id,
     userName: ctx.auth.user.name,
     action: 'ai.assistant.ask',
     entity: 'assistant',
     details: { model: r.model, question: question.slice(0, 120) },
-  });
+  }));
 
   return json({ answer: r.content.trim(), model: r.model });
 }
