@@ -6,7 +6,7 @@ import { SettingsForm } from '@/components/settings-form';
 import { PlanCard } from '@/components/plan-card';
 import { planSnapshot } from '@/lib/plans';
 import { ResetDemo } from '@/components/reset-demo';
-import { Building2, Landmark, ReceiptText, ShieldCheck } from 'lucide-react';
+import { Building2, Landmark, ReceiptText, ShieldCheck, Usb } from 'lucide-react';
 import { plain } from '@/lib/plain';
 
 export const dynamic = 'force-dynamic';
@@ -41,6 +41,20 @@ export default async function SettingsPage() {
       <div className="mb-5">
         <PlanCard snapshot={plain(planSnapshot(orgId)) as never} canManage />
       </div>
+
+      <a
+        href="/settings/devices"
+        className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 transition-colors hover:border-brand-400 hover:bg-brand-100"
+      >
+        <span className="flex items-center gap-2.5">
+          <Usb size={17} className="text-brand-700" />
+          <span>
+            <span className="block text-sm font-bold text-ink-900">Devices &amp; scanners</span>
+            <span className="block text-xs text-ink-500">Set up a USB scanning gun, run the input test, print test labels</span>
+          </span>
+        </span>
+        <span className="text-xs font-bold text-brand-700">Open →</span>
+      </a>
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
         <Mini icon={<ReceiptText size={15} />} label="Invoices" value={String(stats.invoices)} />

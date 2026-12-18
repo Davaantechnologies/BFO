@@ -4,6 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { PageHeader, Badge } from '@/components/ui';
 import { ReceiptDoc } from '@/components/receipt-doc';
+import { CameraScannerDialog } from '@/components/camera-scanner';
+import { UnknownBarcodeDialog, type ScanIssue } from '@/components/unknown-barcode-dialog';
+import { normalizeScanValue, checkFormat, type ScanSource } from '@/lib/scan';
 import { useToast } from '@/components/toast';
 import { money, todayISO } from '@/lib/format';
 import { computeLine, GST_RATES } from '@/lib/gst';
@@ -19,6 +22,7 @@ import {
   X,
   Zap,
   PackageSearch,
+  Camera,
 } from 'lucide-react';
 
 interface Product {
@@ -33,6 +37,7 @@ interface Product {
   stock: number;
   image_url?: string | null;
   is_active?: number;
+  status?: string;
 }
 interface Customer {
   id: string;
@@ -79,6 +84,9 @@ export default function PosPage() {
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [billDisc, setBillDisc] = useState(0); // bill-level discount %
   const [tab, setTab] = useState<'bill' | 'recent'>('bill');
+  const [scanIssue, setScanIssue] = useState<ScanIssue | null>(null);
+  const [camOpen, setCamOpen] = useState(false);
+  const [scanPaused, setScanPaused] = useState(false);
   const [recent, setRecent] = useState<Array<Record<string, any>>>([]);
   const [recentLoading, setRecentLoading] = useState(false);
   const [z, setZ] = useState<ZReport | null>(null);
@@ -108,6 +116,63 @@ export default function PosPage() {
       if (cid) setCustomerId(cid);
     } catch { /* no-op */ }
   }, [loadAll]);
+
+  // Scanner status: paused while focus sits in any editable control/dialog (§5.1)
+  useEffect(() => {
+    function evalFocus() {
+      const el = document.activeElement as HTMLElement | null;
+      const typing =
+        !!el &&
+        (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+      setScanPaused((typing && el !== scanRef.current) || !!scanIssue || camOpen);
+    }
+    const onBlur = () => setTimeout(evalFocus, 0);
+    document.addEventListener('focusin', evalFocus);
+    document.addEventListener('focusout', onBlur);
+    evalFocus();
+    return () => {
+      document.removeEventListener('focusin', evalFocus);
+      document.removeEventListener('focusout', onBlur);
+    };
+  }, [scanIssue, camOpen]);
+
+  // Shared scan pipeline: normalize → local exact match → authoritative server lookup (§5.4, §9.3)
+  async function resolveScan(raw: string, source: ScanSource) {
+    const value = normalizeScanValue(raw);
+    if (!value) return;
+    const fmt = checkFormat(value);
+    if (!fmt.valid) {
+      toast('error', fmt.reason || 'Unsupported scan');
+      return;
+    }
+    const local =
+      products.find((x) => x.barcode && x.barcode === value) ||
+      products.find((x) => x.sku && x.sku.toUpperCase() === value.toUpperCase());
+    if (local) {
+      if (local.status && local.status !== 'ACTIVE') {
+        setScanIssue({ kind: 'inactive', value, format: fmt.format, product: local as any });
+        return;
+      }
+      addProduct(local);
+      toast('success', `${local.name} added · ${Number(local.stock) > 0 ? `${local.stock} in stock` : 'out of stock'}`);
+      return;
+    }
+    // Server-side tenant-scoped lookup (authoritative; catches stale client list)
+    try {
+      const res = await fetch(`/api/products/scan?code=${encodeURIComponent(value)}`);
+      const data = await res.json();
+      if (res.ok && data.product) {
+        if (data.product.status && data.product.status !== 'ACTIVE') {
+          setScanIssue({ kind: 'inactive', value, format: fmt.format, product: data.product });
+          return;
+        }
+        addProduct(data.product as Product);
+        toast('success', `${data.product.name} added · ${Number(data.product.stock) > 0 ? `${data.product.stock} in stock` : 'out of stock'}`);
+        return;
+      }
+    } catch { /* fall through to unknown dialog */ }
+    setScanIssue({ kind: 'unknown', value, format: fmt.format });
+  }
 
   useEffect(() => {
     if (tab !== 'recent') return;
@@ -164,7 +229,7 @@ export default function PosPage() {
     );
   }
 
-  // ---------- scan / search (Enter = barcode gun commit) ----------
+  // ---------- scan / search (Enter = barcode gun commit, exactly once per scan) ----------
   function onScanKey(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key !== 'Enter') return;
     e.preventDefault();
@@ -178,12 +243,21 @@ export default function PosPage() {
     if (hit) {
       addProduct(hit);
       setQuery('');
-      toast('success', `${hit.name} added`);
-    } else {
-      // keep the query as a filter — the grid below shows matches
-      const matches = filtered.length;
-      toast('error', matches ? `${matches} match${matches > 1 ? 'es' : ''} — tap one to add` : `No product for "${raw}"`);
+      toast('success', `${hit.name} added · ${Number(hit.stock) > 0 ? `${hit.stock} in stock` : 'out of stock'}`);
+      scanRef.current?.focus();
+      return;
     }
+    if (/\d/.test(raw)) {
+      // Contains digits → treat as a product code: full scan pipeline
+      // (normalize → exact match → server lookup → unknown/inactive dialog)
+      setQuery('');
+      void resolveScan(raw, 'manual');
+      scanRef.current?.focus();
+      return;
+    }
+    // Plain text → keep the query as a filter — the grid below shows matches
+    const matches = filtered.length;
+    toast('error', matches ? `${matches} match${matches > 1 ? 'es' : ''} — tap one to add` : `No product for "${raw}"`);
   }
 
   const filtered = useMemo(() => {
@@ -357,6 +431,32 @@ export default function PosPage() {
                 <X size={15} />
               </button>
             ) : null}
+          </div>
+
+          {/* Scanner status + camera fallback (§5.1 / Mode C) */}
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+            <span
+              className={`flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                scanPaused ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'
+              }`}
+              title={
+                scanPaused
+                  ? 'Focus is in another field or dialog — scanner input is paused'
+                  : 'Scanner input ready — USB/Bluetooth scanners type into this box'
+              }
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${scanPaused ? 'bg-amber-500' : 'animate-pulse bg-emerald-500'}`}
+              />
+              {scanPaused ? 'Paused — editing a field' : 'Ready to scan'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCamOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-2.5 py-1 text-[11px] font-bold text-ink-600 hover:border-brand-400 hover:text-brand-700"
+            >
+              <Camera size={13} /> Scan with camera
+            </button>
           </div>
 
           {/* Let the document own vertical scrolling. A nested product scroller
@@ -692,6 +792,36 @@ export default function PosPage() {
             ))}
           </div>
         </section>
+      ) : null}
+
+      {/* ===== Scan issue dialogs (§7.3 / §7.4) ===== */}
+      {scanIssue ? (
+        <UnknownBarcodeDialog
+          issue={scanIssue}
+          products={products as any}
+          onClose={() => {
+            setScanIssue(null);
+            setTimeout(() => scanRef.current?.focus(), 0);
+          }}
+          onMapped={(prod) => {
+            addProduct(prod as Product);
+          }}
+          onSearchInstead={(v) => {
+            setQuery(v);
+            setTimeout(() => scanRef.current?.focus(), 0);
+          }}
+        />
+      ) : null}
+      {camOpen ? (
+        <CameraScannerDialog
+          onClose={() => {
+            setCamOpen(false);
+            setTimeout(() => scanRef.current?.focus(), 0);
+          }}
+          onResult={(v) => {
+            void resolveScan(v, 'camera');
+          }}
+        />
       ) : null}
 
       {/* ===== Receipt overlay (server-confirmed bill) ===== */}

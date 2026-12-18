@@ -108,6 +108,20 @@ async function main() {
   const bc = withBarcode[0]?.barcode || '';
   const search = await owner.req('GET', `/api/products?q=${encodeURIComponent(bc)}`);
   t('barcode search finds product', (search.json?.products || []).some((p: any) => p.barcode === bc));
+
+  // ===== scanner pipeline (BFO Smart Scanning) =====
+  const scanHit = await owner.req('GET', `/api/products/scan?code=${encodeURIComponent(bc)}`);
+  t(
+    'scan lookup matches exact barcode',
+    scanHit.status === 200 && scanHit.json?.match === 'barcode' && scanHit.json?.product?.id === withBarcode[0]?.id,
+    `${scanHit.status} ${scanHit.json?.match}`,
+  );
+  const scanSku = await owner.req('GET', `/api/products/scan?code=${encodeURIComponent(String(withBarcode[0]?.sku || '').toUpperCase())}`);
+  t('scan lookup falls back to SKU', scanSku.status === 200 && scanSku.json?.match === 'sku', `${scanSku.json?.match}`);
+  const scanMiss = await owner.req('GET', '/api/products/scan?code=NO-SUCH-CODE-999');
+  t('scan lookup unknown code → no product', scanMiss.status === 200 && !scanMiss.json?.product, `${scanMiss.status}`);
+  const scanBig = await owner.req('GET', `/api/products/scan?code=${'9'.repeat(120)}`);
+  t('scan lookup rejects oversized payload', scanBig.status === 400 || scanBig.status === 422, `${scanBig.status}`);
   const sku = `SMK-${uniq().toUpperCase()}`;
   const created = await owner.req('POST', '/api/products', {
     sku,
