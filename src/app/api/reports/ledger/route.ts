@@ -10,6 +10,6 @@ export async function GET(req: Request) {
   if (!accountId) return json({ error: 'account_id is required' }, 400);
   const from = q.get('from') || undefined;
   const to = q.get('to') || undefined;
-  const ledger = accountLedger(ctx.orgId, accountId, from, to);
+  const ledger = (await accountLedger(ctx.orgId, accountId, from, to));
   return json(ledger);
 }

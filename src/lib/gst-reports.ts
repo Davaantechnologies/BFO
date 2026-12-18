@@ -28,15 +28,15 @@ export interface Gstr1Summary {
   totals: { count: number; taxable: number; cgst: number; sgst: number; igst: number; invoice_value: number };
 }
 
-export function gstr1(orgId: string, period: string): Gstr1Summary {
+export async function gstr1(orgId: string, period: string): Promise<Gstr1Summary>{
   const b = periodBounds(period);
-  const invoices = db
+  const invoices = (await db
     .prepare(
       `SELECT * FROM invoices
        WHERE org_id = ? AND issue_date BETWEEN ? AND ? AND status IN ('SENT','PAID','PARTIAL')
        ORDER BY issue_date, number`,
     )
-    .all(orgId, b.from, b.to) as Array<{
+    .all(orgId, b.from, b.to)) as Array<{
     id: string;
     number: string;
     issue_date: string;
@@ -49,9 +49,10 @@ export function gstr1(orgId: string, period: string): Gstr1Summary {
     reverse_charge: number;
   }>;
 
+  const stateCode = await orgStateCode(orgId);
   const rows: Gstr1Row[] = invoices.map((inv) => {
     // Split tax by inter-state determination
-    const inter = inv.pos_state_code && inv.pos_state_code !== orgStateCode(orgId);
+    const inter = inv.pos_state_code && inv.pos_state_code !== stateCode;
     const lineTax = round2(inv.tax_total);
     const cgst = round2(lineTax / 2);
     const split = inter
@@ -65,7 +66,7 @@ export function gstr1(orgId: string, period: string): Gstr1Summary {
       date: inv.issue_date,
       customer_name: inv.customer_name,
       gstin: inv.customer_gstin,
-      place_of_supply: inv.pos_state_code || orgStateCode(orgId),
+      place_of_supply: inv.pos_state_code || stateCode,
       taxable: round2(inv.subtotal),
       ...split,
       total: round2(inv.total),
@@ -98,8 +99,8 @@ export function gstr1(orgId: string, period: string): Gstr1Summary {
   };
 }
 
-function orgStateCode(orgId: string): string {
-  const o = db.prepare('SELECT state_code FROM organizations WHERE id = ?').get(orgId) as
+async function orgStateCode(orgId: string): Promise<string>{
+  const o = (await db.prepare('SELECT state_code FROM organizations WHERE id = ?').get(orgId)) as
     | { state_code: string }
     | undefined;
   return o?.state_code || '27';
@@ -136,25 +137,25 @@ export interface Gstr3BSummary {
   warnings: string[];
 }
 
-export function gstr3b(orgId: string, period: string): Gstr3BSummary {
-  const g1 = gstr1(orgId, period);
+export async function gstr3b(orgId: string, period: string): Promise<Gstr3BSummary>{
+  const g1 = (await gstr1(orgId, period));
   const b = periodBounds(period);
-  const inward = db
+  const inward = (await db
     .prepare(
       `SELECT COALESCE(SUM(subtotal),0) taxable, COALESCE(SUM(tax_total),0) tax
        FROM purchases WHERE org_id = ? AND invoice_date BETWEEN ? AND ? AND status != 'CANCELLED'`,
     )
-    .get(orgId, b.from, b.to) as { taxable: number; tax: number };
+    .get(orgId, b.from, b.to)) as { taxable: number; tax: number };
 
   // Approximate ITC split: same-state purchases contribute CGST+SGST, others IGST.
-  const sameStateTax = db
+  const sameStateTax = (await db
     .prepare(
       `SELECT COALESCE(SUM(p.tax_total),0) tax FROM purchases p
        LEFT JOIN suppliers s ON s.id = p.supplier_id
        WHERE p.org_id = ? AND p.invoice_date BETWEEN ? AND ? AND p.status != 'CANCELLED'
          AND COALESCE(s.state_code, ?) = ?`,
     )
-    .get(orgId, b.from, b.to, orgStateCode(orgId), orgStateCode(orgId)) as { tax: number };
+    .get(orgId, b.from, b.to, (await orgStateCode(orgId)), (await orgStateCode(orgId)))) as { tax: number };
   const igstItc = round2(Math.max(0, inward.tax - sameStateTax.tax));
   const cgstItc = round2((inward.tax - igstItc) / 2);
   const sgstItc = round2(inward.tax - igstItc - cgstItc);
@@ -242,15 +243,15 @@ function norm(s: string): string {
   return (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-export function itcReconciliation(orgId: string, period: string): ItcReport {
+export async function itcReconciliation(orgId: string, period: string): Promise<ItcReport>{
   const b = periodBounds(period);
-  const purchases = db
+  const purchases = (await db
     .prepare(
       `SELECT p.number, p.invoice_date, p.supplier_name, p.supplier_gstin, p.subtotal, p.tax_total
        FROM purchases p
        WHERE p.org_id = ? AND p.invoice_date BETWEEN ? AND ? AND p.status != 'CANCELLED'`,
     )
-    .all(orgId, b.from, b.to) as Array<{
+    .all(orgId, b.from, b.to)) as Array<{
     number: string;
     invoice_date: string;
     supplier_name: string;
@@ -258,12 +259,12 @@ export function itcReconciliation(orgId: string, period: string): ItcReport {
     subtotal: number;
     tax_total: number;
   }>;
-  const records2b = db
+  const records2b = (await db
     .prepare(
       `SELECT invoice_no, invoice_date, supplier_name, supplier_gstin, taxable_value, total_tax
        FROM gstr2b_records WHERE org_id = ? AND period = ?`,
     )
-    .all(orgId, period) as Array<{
+    .all(orgId, period)) as Array<{
     invoice_no: string;
     invoice_date: string;
     supplier_name: string;
@@ -371,34 +372,34 @@ export interface FilingRow {
   filed_at: string | null;
 }
 
-export function listFilings(orgId: string, limit = 12): FilingRow[] {
-  return db
+export async function listFilings(orgId: string, limit = 12): Promise<FilingRow[]>{
+  return (await db
     .prepare(
       `SELECT id, period, kind, status, filed_at FROM gst_filings
        WHERE org_id = ? ORDER BY period DESC, kind LIMIT ?`,
     )
-    .all(orgId, limit) as unknown as FilingRow[];
+    .all(orgId, limit)) as unknown as FilingRow[];
 }
 
-export function upsertFiling(
+export async function upsertFiling(
   orgId: string,
   period: string,
   kind: 'GSTR1' | 'GSTR3B',
   status: string,
   summary: unknown,
   filedBy?: string | null,
-): void {
-  const existing = db
+): Promise<void>{
+  const existing = (await db
     .prepare('SELECT id FROM gst_filings WHERE org_id = ? AND period = ? AND kind = ?')
-    .get(orgId, period, kind) as { id: string } | undefined;
+    .get(orgId, period, kind)) as { id: string } | undefined;
   const now = new Date().toISOString();
   if (existing) {
-    db.prepare(
+    (await db.prepare(
       `UPDATE gst_filings SET status = ?, summary = ?, filed_at = ?, filed_by = ?
        WHERE id = ?`,
-    ).run(status, JSON.stringify(summary ?? null), status === 'FILED' ? now : null, filedBy ?? null, existing.id);
+    ).run(status, JSON.stringify(summary ?? null), status === 'FILED' ? now : null, filedBy ?? null, existing.id));
   } else {
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO gst_filings (id, org_id, period, kind, status, summary, filed_at, filed_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
@@ -410,6 +411,6 @@ export function upsertFiling(
       JSON.stringify(summary ?? null),
       status === 'FILED' ? now : null,
       filedBy ?? null,
-    );
+    ));
   }
 }

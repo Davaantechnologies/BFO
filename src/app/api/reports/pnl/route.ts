@@ -6,5 +6,5 @@ export async function GET(req: Request) {
   if (ctx instanceof Response) return ctx;
   const from = ctx.url.searchParams.get('from') || undefined;
   const to = ctx.url.searchParams.get('to') || undefined;
-  return json(profitAndLoss(ctx.orgId, from, to));
+  return json((await profitAndLoss(ctx.orgId, from, to)));
 }

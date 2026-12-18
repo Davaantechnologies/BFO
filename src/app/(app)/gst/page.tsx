@@ -34,10 +34,10 @@ export default async function GstPage({
   const tab = TABS.some((t) => t.id === (sp.tab || 'overview')) ? sp.tab || 'overview' : 'overview';
   const period = /^\d{4}-\d{2}$/.test(sp.period || '') ? sp.period! : currentPeriod();
 
-  const org = db
+  const org = (await db
     .prepare('SELECT name, gstin, state_name FROM organizations WHERE id = ?')
-    .get(orgId) as { name: string; gstin: string | null; state_name: string };
-  const filings = listFilings(orgId, 24);
+    .get(orgId)) as { name: string; gstin: string | null; state_name: string };
+  const filings = (await listFilings(orgId, 24));
   const canFile = role && ['OWNER', 'MANAGER', 'ACCOUNTANT'].includes(role);
 
   const periodLink = (p: string, t: string) => `/gst?tab=${t}&period=${p}`;
@@ -72,7 +72,7 @@ export default async function GstPage({
   );
 }
 
-function GstOverview({
+async function GstOverview({
   orgId,
   period,
   filings,
@@ -83,7 +83,7 @@ function GstOverview({
   filings: Array<{ period: string; kind: string; status: string; filed_at: string | null }>;
   canFile: boolean;
 }) {
-  const g3 = gstr3b(orgId, period);
+  const g3 = (await gstr3b(orgId, period));
   const recent = filings.slice(0, 10);
 
   return (
@@ -106,7 +106,7 @@ function GstOverview({
               <StatusBadge status={recent.find((f) => f.period === period && f.kind === 'GSTR1')?.status || 'DRAFT'} />
             </div>
             <p className="mt-1 text-xs text-ink-500">
-              Due 11th of the following month · {gstr1(orgId, period).rows.length} invoices in period
+              Due 11th of the following month · {(await gstr1(orgId, period)).rows.length} invoices in period
             </p>
             <div className="mt-3 flex gap-2">
               <Link href={`/gst?tab=gstr1&period=${period}`} className="btn-secondary btn-sm">Review</Link>
@@ -166,8 +166,8 @@ function GstOverview({
   );
 }
 
-function Gstr1View({ orgId, period, canFile }: { orgId: string; period: string; canFile: boolean }) {
-  const g1 = gstr1(orgId, period);
+async function Gstr1View({ orgId, period, canFile }: { orgId: string; period: string; canFile: boolean }) {
+  const g1 = (await gstr1(orgId, period));
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -240,8 +240,8 @@ function Gstr1View({ orgId, period, canFile }: { orgId: string; period: string; 
   );
 }
 
-function Gstr3bView({ orgId, period, canFile }: { orgId: string; period: string; canFile: boolean }) {
-  const g3 = gstr3b(orgId, period);
+async function Gstr3bView({ orgId, period, canFile }: { orgId: string; period: string; canFile: boolean }) {
+  const g3 = (await gstr3b(orgId, period));
   return (
     <div className="grid gap-5 lg:grid-cols-3">
       <Card className="p-5 lg:col-span-2">
@@ -347,8 +347,8 @@ function Gstr3bView({ orgId, period, canFile }: { orgId: string; period: string;
   );
 }
 
-function ItcReportView({ orgId, period }: { orgId: string; period: string }) {
-  const itc = itcReconciliation(orgId, period);
+async function ItcReportView({ orgId, period }: { orgId: string; period: string }) {
+  const itc = (await itcReconciliation(orgId, period));
   return <ItcReport report={plain(itc) as never} />;
 }
 

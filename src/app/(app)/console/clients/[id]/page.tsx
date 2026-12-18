@@ -29,42 +29,42 @@ export default async function ClientWorkspacePage({
   const sp = await searchParams;
 
   // Must be a member of this client org
-  const membership = db
+  const membership = (await db
     .prepare('SELECT role FROM memberships WHERE user_id = ? AND org_id = ? AND status = ?')
-    .get(auth.user.id, id, 'ACTIVE') as { role: string } | undefined;
+    .get(auth.user.id, id, 'ACTIVE')) as { role: string } | undefined;
   if (!membership) notFound();
 
-  const org = db.prepare('SELECT * FROM organizations WHERE id = ?').get(id) as Record<string, any>;
+  const org = (await db.prepare('SELECT * FROM organizations WHERE id = ?').get(id)) as Record<string, any>;
   const today = todayISO();
   const tab = ['overview', 'gst', 'tasks'].includes(sp.tab || '') ? sp.tab! : 'overview';
 
-  const tasks = db
+  const tasks = (await db
     .prepare(
       `SELECT * FROM tasks WHERE org_id = ?
        ORDER BY CASE priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END,
                 CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date`,
     )
-    .all(id) as Array<Record<string, any>>;
+    .all(id)) as Array<Record<string, any>>;
 
-  const pl = profitAndLoss(id);
-  const tb = trialBalance(id);
-  const recentInv = db
+  const pl = (await profitAndLoss(id));
+  const tb = (await trialBalance(id));
+  const recentInv = (await db
     .prepare(
       `SELECT id, number, customer_name, issue_date, status, total, amount_paid
        FROM invoices WHERE org_id = ? ORDER BY issue_date DESC LIMIT 8`,
     )
-    .all(id) as Array<Record<string, any>>;
-  const overdue = db
+    .all(id)) as Array<Record<string, any>>;
+  const overdue = (await db
     .prepare(
       `SELECT COUNT(*) c, COALESCE(SUM(total - amount_paid),0) s FROM invoices
        WHERE org_id = ? AND status IN ('SENT','PARTIAL') AND due_date < ?`,
     )
-    .get(id, today) as { c: number; s: number };
-  const insights = generateInsights(id).slice(0, 3);
+    .get(id, today)) as { c: number; s: number };
+  const insights = (await generateInsights(id)).slice(0, 3);
   const period = today.slice(0, 7);
-  const filings = listFilings(id, 6);
+  const filings = (await listFilings(id, 6));
   const currentFiling = filings.find((f) => f.period === period);
-  const itc = itcReconciliation(id, period);
+  const itc = (await itcReconciliation(id, period));
 
   return (
     <div>
@@ -165,9 +165,9 @@ export default async function ClientWorkspacePage({
       {tab === 'gst' ? (
         <div className="space-y-5">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Kpi label="GSTR-1 invoices" value={String(gstr1(id, period).rows.length)} sub={period} />
-            <Kpi label="Output tax" value={compactMoney(gstr3b(id, period).outward.cgst + gstr3b(id, period).outward.sgst + gstr3b(id, period).outward.igst)} sub="this period" />
-            <Kpi label="Purchase tax recorded" value={compactMoney(gstr3b(id, period).inward.purchaseTaxRecorded)} tone="green" />
+            <Kpi label="GSTR-1 invoices" value={String((await gstr1(id, period)).rows.length)} sub={period} />
+            <Kpi label="Output tax" value={compactMoney((await gstr3b(id, period)).outward.cgst + (await gstr3b(id, period)).outward.sgst + (await gstr3b(id, period)).outward.igst)} sub="this period" />
+            <Kpi label="Purchase tax recorded" value={compactMoney((await gstr3b(id, period)).inward.purchaseTaxRecorded)} tone="green" />
             <Kpi label="ITC match score" value={`${itc.score}%`} tone={itc.score >= 90 ? 'green' : itc.score >= 70 ? 'amber' : 'red'} />
           </div>
 

@@ -7,31 +7,31 @@ export async function GET(req: Request) {
   const g = await guardAdmin(req);
   if (g instanceof Response) return g;
 
-  const orgs = db.prepare(`SELECT status, COUNT(*) AS n FROM organizations GROUP BY status`).all() as Array<{
+  const orgs = (await db.prepare(`SELECT status, COUNT(*) AS n FROM organizations GROUP BY status`).all()) as Array<{
     status: string;
     n: number;
   }>;
-  const users = db.prepare(`SELECT status, COUNT(*) AS n FROM users GROUP BY status`).all() as Array<{
+  const users = (await db.prepare(`SELECT status, COUNT(*) AS n FROM users GROUP BY status`).all()) as Array<{
     status: string;
     n: number;
   }>;
-  const plans = db.prepare(`SELECT plan, COUNT(*) AS n FROM organizations GROUP BY plan`).all() as Array<{
+  const plans = (await db.prepare(`SELECT plan, COUNT(*) AS n FROM organizations GROUP BY plan`).all()) as Array<{
     plan: string;
     n: number;
   }>;
-  const invoices = db.prepare(`SELECT COUNT(*) AS n FROM invoices`).get() as { n: number };
-  const invoiceValue = db
+  const invoices = (await db.prepare(`SELECT COUNT(*) AS n FROM invoices`).get()) as { n: number };
+  const invoiceValue = (await db
     .prepare(`SELECT COALESCE(SUM(total), 0) AS n FROM invoices WHERE status != 'CANCELLED'`)
-    .get() as { n: number };
-  const activeTrials = db
+    .get()) as { n: number };
+  const activeTrials = (await db
     .prepare(`SELECT COUNT(*) AS n FROM organizations WHERE trial_ends_at IS NOT NULL AND trial_ends_at >= datetime('now')`)
-    .get() as { n: number };
-  const expiredTrials = db
+    .get()) as { n: number };
+  const expiredTrials = (await db
     .prepare(`SELECT COUNT(*) AS n FROM organizations WHERE trial_ends_at IS NOT NULL AND trial_ends_at < datetime('now')`)
-    .get() as { n: number };
-  const recentOrgs = db
+    .get()) as { n: number };
+  const recentOrgs = (await db
     .prepare(`SELECT id, name, plan, status, trial_ends_at, created_at FROM organizations ORDER BY created_at DESC LIMIT 8`)
-    .all() as Array<Record<string, unknown>>;
+    .all()) as Array<Record<string, unknown>>;
 
   const countBy = (rows: Array<{ status: string; n: number }>, status: string) =>
     rows.find((r) => r.status === status)?.n ?? 0;

@@ -17,49 +17,49 @@ export async function GET(req: Request) {
     : todayISO();
   const org = ctx.orgId;
 
-  const sales = db
+  const sales = (await db
     .prepare(
       `SELECT COUNT(*) c, COALESCE(SUM(total),0) total, COALESCE(SUM(discount_total),0) discount,
               COALESCE(SUM(tax_total),0) tax
        FROM invoices WHERE org_id = ? AND issue_date = ? AND status != 'CANCELLED'`,
     )
-    .get(org, date) as { c: number; total: number; discount: number; tax: number };
+    .get(org, date)) as { c: number; total: number; discount: number; tax: number };
 
-  const byMode = db
+  const byMode = (await db
     .prepare(
       `SELECT COALESCE(payment_mode, 'UNSPECIFIED') mode, COUNT(*) c, COALESCE(SUM(total),0) total
        FROM invoices WHERE org_id = ? AND issue_date = ? AND status != 'CANCELLED'
        GROUP BY COALESCE(payment_mode, 'UNSPECIFIED')`,
     )
-    .all(org, date) as Array<{ mode: string; c: number; total: number }>;
+    .all(org, date)) as Array<{ mode: string; c: number; total: number }>;
 
-  const receipts = db
+  const receipts = (await db
     .prepare(
       `SELECT mode, COUNT(*) c, COALESCE(SUM(amount),0) total FROM payments
        WHERE org_id = ? AND direction = 'IN' AND paid_date = ? GROUP BY mode`,
     )
-    .all(org, date) as Array<{ mode: string; c: number; total: number }>;
+    .all(org, date)) as Array<{ mode: string; c: number; total: number }>;
 
-  const payouts = db
+  const payouts = (await db
     .prepare(
       `SELECT mode, COUNT(*) c, COALESCE(SUM(amount),0) total FROM payments
        WHERE org_id = ? AND direction = 'OUT' AND paid_date = ? GROUP BY mode`,
     )
-    .all(org, date) as Array<{ mode: string; c: number; total: number }>;
+    .all(org, date)) as Array<{ mode: string; c: number; total: number }>;
 
-  const expenses = db
+  const expenses = (await db
     .prepare(
       `SELECT COUNT(*) c, COALESCE(SUM(amount),0) total FROM expenses
        WHERE org_id = ? AND spent_date = ? AND status = 'POSTED'`,
     )
-    .get(org, date) as { c: number; total: number };
+    .get(org, date)) as { c: number; total: number };
 
-  const purchases = db
+  const purchases = (await db
     .prepare(
       `SELECT COUNT(*) c, COALESCE(SUM(total),0) total FROM purchases
        WHERE org_id = ? AND invoice_date = ? AND status != 'CANCELLED'`,
     )
-    .get(org, date) as { c: number; total: number };
+    .get(org, date)) as { c: number; total: number };
 
   return json({
     date,

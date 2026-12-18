@@ -80,9 +80,9 @@ export async function guard(
 
   // Platform state: suspended workspaces are read-only for members; expired
   // trials block writes (settings/auth stay open so the plan can be changed).
-  const orgState = db
+  const orgState = (await db
     .prepare('SELECT status, trial_ends_at FROM organizations WHERE id = ?')
-    .get(orgId) as { status?: string; trial_ends_at?: string | null } | undefined;
+    .get(orgId)) as { status?: string; trial_ends_at?: string | null } | undefined;
   if (orgState?.status === 'SUSPENDED') {
     return err('This workspace has been suspended by the platform administrator. Contact support@gensolutions.in.', 403);
   }

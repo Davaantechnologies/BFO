@@ -16,22 +16,22 @@ export default async function TeamPage() {
   const orgId = await resolveOrgId(auth, new URL('/team', 'http://internal'));
   if (!orgId) return null;
 
-  const org = db.prepare('SELECT name FROM organizations WHERE id = ?').get(orgId) as { name: string };
-  const members = db
+  const org = (await db.prepare('SELECT name FROM organizations WHERE id = ?').get(orgId)) as { name: string };
+  const members = (await db
     .prepare(
       `SELECT m.id, m.role, m.created_at, u.id AS user_id, u.name, u.email, u.title, u.type
        FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.org_id = ?
        ORDER BY CASE m.role WHEN 'OWNER' THEN 0 WHEN 'MANAGER' THEN 1 WHEN 'STAFF' THEN 2 ELSE 3 END, u.name`,
     )
-    .all(orgId) as Array<Record<string, any>>;
+    .all(orgId)) as Array<Record<string, any>>;
 
-  const audit = db
+  const audit = (await db
     .prepare(
       `SELECT id, user_name, action, entity, entity_id, details, created_at
        FROM audit_logs WHERE org_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100`,
     )
-    .all(orgId) as Array<Record<string, any>>;
+    .all(orgId)) as Array<Record<string, any>>;
 
   return (
     <div>

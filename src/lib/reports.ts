@@ -24,10 +24,10 @@ function bounds(from?: string, to?: string): { from: string; to: string } {
   return { from: '2000-01-01', to: '2999-12-31' };
 }
 
-export function trialBalance(orgId: string, from?: string, to?: string): TrialBalance {
+export async function trialBalance(orgId: string, from?: string, to?: string): Promise<TrialBalance>{
   const b = bounds(from, to);
   // Correlated subquery per account keeps period filtering exact (no join fan-out).
-  const clean = db
+  const clean = (await db
     .prepare(
       `SELECT a.id AS account_id, a.code, a.name, a.type,
               COALESCE((SELECT SUM(jl.debit) FROM journal_lines jl
@@ -40,7 +40,7 @@ export function trialBalance(orgId: string, from?: string, to?: string): TrialBa
        WHERE a.org_id = ? AND a.is_active = 1
        ORDER BY a.code`,
     )
-    .all(b.from, b.to, b.from, b.to, orgId) as unknown as Array<{
+    .all(b.from, b.to, b.from, b.to, orgId)) as unknown as Array<{
     account_id: string;
     code: string;
     name: string;
@@ -71,9 +71,9 @@ export interface PnL {
   netProfit: number;
 }
 
-export function profitAndLoss(orgId: string, from?: string, to?: string): PnL {
+export async function profitAndLoss(orgId: string, from?: string, to?: string): Promise<PnL>{
   const b = bounds(from, to);
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT a.code, a.name, a.type,
               COALESCE((SELECT SUM(jl.credit - jl.debit) FROM journal_lines jl
@@ -83,7 +83,7 @@ export function profitAndLoss(orgId: string, from?: string, to?: string): PnL {
        WHERE a.org_id = ? AND a.type IN ('INCOME','EXPENSE') AND a.is_active = 1
        ORDER BY a.code`,
     )
-    .all(b.from, b.to, orgId) as Array<{ code: string; name: string; type: string; amount: number }>;
+    .all(b.from, b.to, orgId)) as Array<{ code: string; name: string; type: string; amount: number }>;
   const income = rows.filter((r) => r.type === 'INCOME').map((r) => ({ code: r.code, name: r.name, amount: round2(r.amount) }));
   const expense = rows
     .filter((r) => r.type === 'EXPENSE')
@@ -108,9 +108,9 @@ export interface BalanceSheet {
   balanced: boolean;
 }
 
-export function balanceSheet(orgId: string, asOf?: string): BalanceSheet {
+export async function balanceSheet(orgId: string, asOf?: string): Promise<BalanceSheet>{
   const to = asOf || '2999-12-31';
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT a.code, a.name, a.type,
               COALESCE((SELECT SUM(jl.debit - jl.credit) FROM journal_lines jl
@@ -120,10 +120,10 @@ export function balanceSheet(orgId: string, asOf?: string): BalanceSheet {
        WHERE a.org_id = ? AND a.type IN ('ASSET','LIABILITY','EQUITY') AND a.is_active = 1
        ORDER BY a.code`,
     )
-    .all(to, orgId) as Array<{ code: string; name: string; type: string; amount: number }>;
+    .all(to, orgId)) as Array<{ code: string; name: string; type: string; amount: number }>;
 
   // Profit for the period (all income/expense up to asOf) sits in equity.
-  const pl = profitAndLoss(orgId, undefined, to);
+  const pl = (await profitAndLoss(orgId, undefined, to));
   const assets = rows.filter((r) => r.type === 'ASSET').map((r) => ({ code: r.code, name: r.name, amount: round2(r.amount) }));
   const liabilities = rows.filter((r) => r.type === 'LIABILITY').map((r) => ({ code: r.code, name: r.name, amount: round2(-r.amount) }));
   const equity = rows.filter((r) => r.type === 'EQUITY').map((r) => ({ code: r.code, name: r.name, amount: round2(-r.amount) }));
@@ -155,9 +155,9 @@ export interface LedgerRow {
   entry_id: string;
 }
 
-export function accountLedger(orgId: string, accountId: string, from?: string, to?: string): LedgerRow[] {
+export async function accountLedger(orgId: string, accountId: string, from?: string, to?: string): Promise<LedgerRow[]>{
   const b = bounds(from, to);
-  const rows = db
+  const rows = (await db
     .prepare(
       `SELECT je.id AS entry_id, je.entry_date AS date, je.memo, je.ref_type, je.ref_id,
               jl.debit, jl.credit
@@ -166,7 +166,7 @@ export function accountLedger(orgId: string, accountId: string, from?: string, t
        WHERE jl.account_id = ? AND je.org_id = ? AND je.entry_date BETWEEN ? AND ?
        ORDER BY je.entry_date, je.rowid`,
     )
-    .all(accountId, orgId, b.from, b.to) as unknown as LedgerRow[];
+    .all(accountId, orgId, b.from, b.to)) as unknown as LedgerRow[];
   let running = 0;
   return rows.map((r) => {
     running = round2(running + r.debit - r.credit);
@@ -192,15 +192,15 @@ export interface JournalEntryFull {
   total_debit: number;
 }
 
-export function listJournal(orgId: string, opts: { from?: string; to?: string; limit?: number } = {}): JournalEntryFull[] {
+export async function listJournal(orgId: string, opts: { from?: string; to?: string; limit?: number } = {}): Promise<JournalEntryFull[]>{
   const b = bounds(opts.from, opts.to);
-  const entries = db
+  const entries = (await db
     .prepare(
       `SELECT * FROM journal_entries
        WHERE org_id = ? AND entry_date BETWEEN ? AND ?
        ORDER BY entry_date DESC, rowid DESC LIMIT ?`,
     )
-    .all(orgId, b.from, b.to, opts.limit ?? 200) as Array<{
+    .all(orgId, b.from, b.to, opts.limit ?? 200)) as Array<{
     id: string;
     entry_date: string;
     memo: string;
@@ -214,24 +214,18 @@ export function listJournal(orgId: string, opts: { from?: string; to?: string; l
      FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
      WHERE jl.entry_id = ? ORDER BY a.code`,
   );
-  return entries.map((e) => {
-    const lines = lineStmt.all(e.id) as JournalEntryFull['lines'];
+  return await Promise.all(entries.map(async (e) => {
+    const lines = (await lineStmt.all(e.id)) as JournalEntryFull['lines'];
     return {
       ...e,
       lines: lines.map((l) => ({ ...l, debit: round2(l.debit), credit: round2(l.credit) })),
       total_debit: round2(lines.reduce((s, l) => s + l.debit, 0)),
     };
-  });
+  }));
 }
 
 /** Monthly revenue & expense series for dashboards (last N months). */
-export function monthlySeries(orgId: string, months = 6): Array<{
-  label: string;
-  period: string;
-  revenue: number;
-  expense: number;
-  invoices: number;
-}> {
+export async function monthlySeries(orgId: string, months = 6): Promise<{ label: string; period: string; revenue: number; expense: number; invoices: number; }[]> {
   const out: Array<{ label: string; period: string; revenue: number; expense: number; invoices: number }> = [];
   const now = new Date();
   for (let i = months - 1; i >= 0; i--) {
@@ -239,27 +233,27 @@ export function monthlySeries(orgId: string, months = 6): Array<{
     const period = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const b = periodBounds(period);
     const revenue = (
-      db
+      (await db
         .prepare(
           `SELECT COALESCE(SUM(total), 0) s FROM invoices
            WHERE org_id = ? AND issue_date BETWEEN ? AND ? AND status != 'CANCELLED'`,
         )
-        .get(orgId, b.from, b.to) as { s: number }
+        .get(orgId, b.from, b.to)) as { s: number }
     ).s;
     const expense = (
-      db
+      (await db
         .prepare(
           `SELECT COALESCE(SUM(total), 0) s FROM purchases
            WHERE org_id = ? AND invoice_date BETWEEN ? AND ? AND status != 'CANCELLED'`,
         )
-        .get(orgId, b.from, b.to) as { s: number }
+        .get(orgId, b.from, b.to)) as { s: number }
     ).s;
     const invoices = (
-      db
+      (await db
         .prepare(
           `SELECT COUNT(*) c FROM invoices WHERE org_id = ? AND issue_date BETWEEN ? AND ? AND status != 'CANCELLED'`,
         )
-        .get(orgId, b.from, b.to) as { c: number }
+        .get(orgId, b.from, b.to)) as { c: number }
     ).c;
     out.push({
       label: d.toLocaleDateString('en-IN', { month: 'short' }),

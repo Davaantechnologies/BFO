@@ -13,9 +13,9 @@ export async function POST(req: Request) {
   const missing = requireFields(body, ['email', 'password']);
   if (missing) return err(`Missing field: ${missing}`, 422);
 
-  const user = db
+  const user = (await db
     .prepare('SELECT id, name, email, password_hash, type, status FROM users WHERE lower(email) = lower(?)')
-    .get(String(body.email).trim()) as
+    .get(String(body.email).trim())) as
     | { id: string; name: string; email: string; password_hash: string; type: string; status: string }
     | undefined;
   if (!user || !verifyPassword(String(body.password), user.password_hash)) {
@@ -26,20 +26,20 @@ export async function POST(req: Request) {
   }
 
   await createSession(user.id);
-  const membership = db
+  const membership = (await db
     .prepare(
       `SELECT m.org_id, m.role, o.name AS org_name FROM memberships m
        JOIN organizations o ON o.id = m.org_id WHERE m.user_id = ? AND m.status = 'ACTIVE' LIMIT 1`,
     )
-    .get(user.id) as { org_id: string; role: string; org_name: string } | undefined;
+    .get(user.id)) as { org_id: string; role: string; org_name: string } | undefined;
   if (membership) {
-    writeAudit({
+    (await writeAudit({
       orgId: membership.org_id,
       userId: user.id,
       userName: user.name,
       action: 'LOGIN',
       entity: 'session',
-    });
+    }));
   }
   return json({
     ok: true,

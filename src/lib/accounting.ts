@@ -40,46 +40,46 @@ export const SYSTEM_ACCOUNTS: Array<Omit<AccountRow, 'id' | 'org_id'>> = [
   { code: '5900', name: 'Miscellaneous Expense', type: 'EXPENSE', subtype: 'OTHER', is_system: 1, is_active: 1 },
 ];
 
-export function ensureAccounts(orgId: string): void {
-  const count = (db.prepare('SELECT COUNT(*) c FROM accounts WHERE org_id = ?').get(orgId) as { c: number }).c;
+export async function ensureAccounts(orgId: string): Promise<void>{
+  const count = ((await db.prepare('SELECT COUNT(*) c FROM accounts WHERE org_id = ?').get(orgId)) as { c: number }).c;
   if (count > 0) return;
   const ins = db.prepare(
     `INSERT INTO accounts (id, org_id, code, name, type, subtype, is_system, is_active)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const a of SYSTEM_ACCOUNTS) {
-    ins.run(newId('acc'), orgId, a.code, a.name, a.type, a.subtype, a.is_system, a.is_active);
+    (await ins.run(newId('acc'), orgId, a.code, a.name, a.type, a.subtype, a.is_system, a.is_active));
   }
 }
 
-export function accountByCode(orgId: string, code: string): AccountRow {
-  const row = db
+export async function accountByCode(orgId: string, code: string): Promise<AccountRow>{
+  const row = (await db
     .prepare('SELECT * FROM accounts WHERE org_id = ? AND code = ?')
-    .get(orgId, code) as AccountRow | undefined;
+    .get(orgId, code)) as AccountRow | undefined;
   if (!row) throw new Error(`Account ${code} not found for org ${orgId}`);
   return row;
 }
 
-export function nextDocNumber(orgId: string, kind: 'INVOICE' | 'PURCHASE' | 'JOURNAL'): string {
-  const row = db
+export async function nextDocNumber(orgId: string, kind: 'INVOICE' | 'PURCHASE' | 'JOURNAL'): Promise<string>{
+  const row = (await db
     .prepare('SELECT value FROM counters WHERE org_id = ? AND kind = ?')
-    .get(orgId, kind) as { value: number } | undefined;
+    .get(orgId, kind)) as { value: number } | undefined;
   // Never collide with documents that already exist (e.g. seeded sequences).
   const table = kind === 'INVOICE' ? 'invoices' : kind === 'PURCHASE' ? 'purchases' : 'journal_entries';
   let floor = 0;
   try {
-    floor = (db.prepare(`SELECT COUNT(*) c FROM ${table} WHERE org_id = ?`).get(orgId) as { c: number }).c;
+    floor = ((await db.prepare(`SELECT COUNT(*) c FROM ${table} WHERE org_id = ?`).get(orgId)) as { c: number }).c;
   } catch {
     floor = 0;
   }
   const next = Math.max((row?.value ?? 0) + 1, floor + 1);
   if (row) {
-    db.prepare('UPDATE counters SET value = ? WHERE org_id = ? AND kind = ?').run(next, orgId, kind);
+    (await db.prepare('UPDATE counters SET value = ? WHERE org_id = ? AND kind = ?').run(next, orgId, kind));
   } else {
-    db.prepare('INSERT INTO counters (org_id, kind, value) VALUES (?, ?, ?)').run(orgId, kind, next);
+    (await db.prepare('INSERT INTO counters (org_id, kind, value) VALUES (?, ?, ?)').run(orgId, kind, next));
   }
   if (kind === 'INVOICE') {
-    const org = db.prepare('SELECT invoice_prefix FROM organizations WHERE id = ?').get(orgId) as
+    const org = (await db.prepare('SELECT invoice_prefix FROM organizations WHERE id = ?').get(orgId)) as
       | { invoice_prefix: string }
       | undefined;
     const fy = fySuffix(new Date());
@@ -117,7 +117,7 @@ interface PostInput {
 }
 
 /** Post a balanced journal entry. Throws if debits != credits. */
-export function postJournal(input: PostInput): string {
+export async function postJournal(input: PostInput): Promise<string>{
   if (!input.orgId || !input.date || !input.memo.trim()) {
     throw new Error('Journal organisation, date and memo are required');
   }
@@ -132,9 +132,9 @@ export function postJournal(input: PostInput): string {
     if ((debit > 0 && credit > 0) || (debit === 0 && credit === 0)) {
       throw new Error('Each journal line must contain either a debit or a credit, not both');
     }
-    const account = db
+    const account = (await db
       .prepare('SELECT id FROM accounts WHERE id = ? AND org_id = ? AND is_active = 1')
-      .get(line.accountId, input.orgId);
+      .get(line.accountId, input.orgId));
     if (!account) throw new Error('Journal account is missing, inactive or belongs to another organisation');
   }
 
@@ -146,23 +146,23 @@ export function postJournal(input: PostInput): string {
 
   // Source-backed entries are idempotent: retries must not duplicate the ledger.
   if (input.refType && input.refId) {
-    const existing = db
+    const existing = (await db
       .prepare('SELECT id FROM journal_entries WHERE org_id = ? AND ref_type = ? AND ref_id = ? LIMIT 1')
-      .get(input.orgId, input.refType, input.refId) as { id: string } | undefined;
+      .get(input.orgId, input.refType, input.refId)) as { id: string } | undefined;
     if (existing) return existing.id;
   }
 
   const entryId = newId('je');
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO journal_entries (id, org_id, entry_date, memo, ref_type, ref_id, posted_by)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(entryId, input.orgId, input.date, input.memo, input.refType ?? null, input.refId ?? null, input.postedBy ?? null);
+  ).run(entryId, input.orgId, input.date, input.memo, input.refType ?? null, input.refId ?? null, input.postedBy ?? null));
   const ins = db.prepare(
     `INSERT INTO journal_lines (id, entry_id, account_id, debit, credit, party_type, party_id)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const l of input.lines) {
-    ins.run(
+    (await ins.run(
       newId('jl'),
       entryId,
       l.accountId,
@@ -170,22 +170,22 @@ export function postJournal(input: PostInput): string {
       round2(l.credit || 0),
       l.partyType ?? null,
       l.partyId ?? null,
-    );
+    ));
   }
   return entryId;
 }
 
-export function reverseJournal(orgId: string, refType: string, refId: string, date: string, memo: string): void {
-  const entries = db
+export async function reverseJournal(orgId: string, refType: string, refId: string, date: string, memo: string): Promise<void>{
+  const entries = (await db
     .prepare('SELECT id FROM journal_entries WHERE org_id = ? AND ref_type = ? AND ref_id = ?')
-    .all(orgId, refType, refId) as Array<{ id: string }>;
+    .all(orgId, refType, refId)) as Array<{ id: string }>;
   for (const e of entries) {
-    const lines = db.prepare('SELECT * FROM journal_lines WHERE entry_id = ?').all(e.id) as Array<{
+    const lines = (await db.prepare('SELECT * FROM journal_lines WHERE entry_id = ?').all(e.id)) as Array<{
       account_id: string;
       debit: number;
       credit: number;
     }>;
-    postJournal({
+    (await postJournal({
       orgId,
       date,
       memo,
@@ -196,7 +196,7 @@ export function reverseJournal(orgId: string, refType: string, refId: string, da
         debit: l.credit,
         credit: l.debit,
       })),
-    });
+    }));
   }
 }
 
@@ -210,7 +210,7 @@ export interface InvoicePostingItem {
 }
 
 /** Recognise revenue, output GST, receivables and weighted-average COGS. */
-export function postInvoice(inv: {
+export async function postInvoice(inv: {
   id: string;
   org_id: string;
   issue_date: string;
@@ -220,13 +220,13 @@ export function postInvoice(inv: {
   tax_total: number;
   total: number;
   created_by?: string | null;
-}, items: InvoicePostingItem[]): string {
-  ensureAccounts(inv.org_id);
-  const ar = accountByCode(inv.org_id, '1100');
-  const sales = accountByCode(inv.org_id, '4000');
-  const gst = accountByCode(inv.org_id, '2100');
-  const cogsAccount = accountByCode(inv.org_id, '5000');
-  const inventoryAccount = accountByCode(inv.org_id, '1200');
+}, items: InvoicePostingItem[]): Promise<string>{
+  (await ensureAccounts(inv.org_id));
+  const ar = (await accountByCode(inv.org_id, '1100'));
+  const sales = (await accountByCode(inv.org_id, '4000'));
+  const gst = (await accountByCode(inv.org_id, '2100'));
+  const cogsAccount = (await accountByCode(inv.org_id, '5000'));
+  const inventoryAccount = (await accountByCode(inv.org_id, '1200'));
 
   // Sales credit absorbs invoice-level round-off so the receivable journal balances.
   const salesCredit = round2(inv.total - inv.tax_total);
@@ -245,9 +245,9 @@ export function postInvoice(inv: {
     if (!Number.isFinite(qty) || qty <= 0) {
       throw new Error('Inventory invoice lines must have a positive quantity');
     }
-    const product = db
+    const product = (await db
       .prepare('SELECT purchase_price FROM products WHERE id = ? AND org_id = ?')
-      .get(item.product_id, inv.org_id) as { purchase_price: number } | undefined;
+      .get(item.product_id, inv.org_id)) as { purchase_price: number } | undefined;
     if (!product) throw new Error('Invoice product is missing or belongs to another organisation');
     const unitCost = Number(product.purchase_price);
     if (!Number.isFinite(unitCost) || unitCost < 0) {
@@ -261,7 +261,7 @@ export function postInvoice(inv: {
     lines.push({ accountId: inventoryAccount.id, credit: totalCogs });
   }
 
-  return postJournal({
+  return (await postJournal({
     orgId: inv.org_id,
     date: inv.issue_date,
     memo: `Sales invoice ${inv.number}`,
@@ -269,10 +269,10 @@ export function postInvoice(inv: {
     refId: inv.id,
     postedBy: inv.created_by ?? null,
     lines,
-  });
+  }));
 }
 
-export function postPayment(p: {
+export async function postPayment(p: {
   id: string;
   org_id: string;
   direction: 'IN' | 'OUT';
@@ -285,11 +285,11 @@ export function postPayment(p: {
   ref_no?: string | null;
   paid_date: string;
   created_by?: string | null;
-}): string {
-  ensureAccounts(p.org_id);
-  const bank = accountByCode(p.org_id, p.mode === 'CASH' ? '1000' : '1010');
-  const ar = accountByCode(p.org_id, '1100');
-  const ap = accountByCode(p.org_id, '2000');
+}): Promise<string> {
+  (await ensureAccounts(p.org_id));
+  const bank = (await accountByCode(p.org_id, p.mode === 'CASH' ? '1000' : '1010'));
+  const ar = (await accountByCode(p.org_id, '1100'));
+  const ap = (await accountByCode(p.org_id, '2000'));
   const lines: JLine[] =
     p.direction === 'IN'
       ? [
@@ -310,7 +310,7 @@ export function postPayment(p: {
           },
           { accountId: bank.id, credit: p.amount },
         ];
-  return postJournal({
+  return (await postJournal({
     orgId: p.org_id,
     date: p.paid_date,
     memo:
@@ -321,10 +321,10 @@ export function postPayment(p: {
     refId: p.id,
     postedBy: p.created_by ?? null,
     lines,
-  });
+  }));
 }
 
-export function postPurchase(p: {
+export async function postPurchase(p: {
   id: string;
   org_id: string;
   invoice_date: string;
@@ -335,12 +335,12 @@ export function postPurchase(p: {
   tax_total: number;
   total: number;
   created_by?: string | null;
-}, items: Array<{ product_id: string | null; line_net: number; tax_amount: number }>): string {
-  ensureAccounts(p.org_id);
-  const inventory = accountByCode(p.org_id, '1200');
-  const itc = accountByCode(p.org_id, '1300');
-  const expense = accountByCode(p.org_id, '5900');
-  const ap = accountByCode(p.org_id, '2000');
+}, items: Array<{ product_id: string | null; line_net: number; tax_amount: number }>): Promise<string>{
+  (await ensureAccounts(p.org_id));
+  const inventory = (await accountByCode(p.org_id, '1200'));
+  const itc = (await accountByCode(p.org_id, '1300'));
+  const expense = (await accountByCode(p.org_id, '5900'));
+  const ap = (await accountByCode(p.org_id, '2000'));
 
   // Catalogue-linked goods are inventory. Unlinked lines are treated as
   // miscellaneous operating expense until the user classifies them otherwise.
@@ -356,9 +356,9 @@ export function postPurchase(p: {
 
     const target = item.product_id ? inventory : expense;
     if (item.product_id) {
-      const product = db
+      const product = (await db
         .prepare('SELECT id FROM products WHERE id = ? AND org_id = ?')
-        .get(item.product_id, p.org_id);
+        .get(item.product_id, p.org_id));
       if (!product) throw new Error('Purchase product is missing or belongs to another organisation');
     }
     lines.push({ accountId: target.id, debit: amount });
@@ -390,7 +390,7 @@ export function postPurchase(p: {
     partyId: p.supplier_id,
   });
 
-  return postJournal({
+  return (await postJournal({
     orgId: p.org_id,
     date: p.invoice_date,
     memo: `Purchase ${p.number} — ${p.supplier_name}`,
@@ -398,11 +398,11 @@ export function postPurchase(p: {
     refId: p.id,
     postedBy: p.created_by ?? null,
     lines,
-  });
+  }));
 }
 
 /** Stock movement bookkeeping shared by purchases, sales and adjustments. */
-export function moveStock(input: {
+export async function moveStock(input: {
   orgId: string;
   productId: string;
   warehouseId: string | null;
@@ -412,27 +412,27 @@ export function moveStock(input: {
   refId?: string;
   note?: string;
   createdBy?: string | null;
-}): void {
+}): Promise<void>{
   let wh = input.warehouseId;
   if (!wh) {
-    const def = db
+    const def = (await db
       .prepare('SELECT id FROM warehouses WHERE org_id = ? ORDER BY is_default DESC LIMIT 1')
-      .get(input.orgId) as { id: string } | undefined;
+      .get(input.orgId)) as { id: string } | undefined;
     if (!def) return;
     wh = def.id;
   }
-  const level = db
+  const level = (await db
     .prepare('SELECT id, qty FROM inventory_levels WHERE product_id = ? AND warehouse_id = ?')
-    .get(input.productId, wh) as { id: string; qty: number } | undefined;
+    .get(input.productId, wh)) as { id: string; qty: number } | undefined;
   if (level) {
-    db.prepare('UPDATE inventory_levels SET qty = ? WHERE id = ?').run(level.qty + input.delta, level.id);
+    (await db.prepare('UPDATE inventory_levels SET qty = ? WHERE id = ?').run(level.qty + input.delta, level.id));
   } else {
-    db.prepare(
+    (await db.prepare(
       `INSERT INTO inventory_levels (id, org_id, product_id, warehouse_id, qty)
        VALUES (?, ?, ?, ?, ?)`,
-    ).run(newId('inv'), input.orgId, input.productId, wh, input.delta);
+    ).run(newId('inv'), input.orgId, input.productId, wh, input.delta));
   }
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO stock_moves (id, org_id, product_id, warehouse_id, delta, reason, ref_type, ref_id, note, created_by)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
@@ -446,10 +446,10 @@ export function moveStock(input: {
     input.refId ?? null,
     input.note ?? null,
     input.createdBy ?? null,
-  );
+  ));
 }
 
 /** Helper used by API routes: run several posting steps atomically. */
-export function postAll(fn: () => void): void {
-  tx(fn);
+export async function postAll(fn: () => void): Promise<void>{
+  await tx(fn);
 }

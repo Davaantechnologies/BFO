@@ -24,18 +24,18 @@ export default async function InvoiceDetailPage({
   if (!orgId) redirect('/dashboard');
   const { id } = await params;
 
-  const inv = db.prepare('SELECT * FROM invoices WHERE id = ? AND org_id = ?').get(id, orgId) as
+  const inv = (await db.prepare('SELECT * FROM invoices WHERE id = ? AND org_id = ?').get(id, orgId)) as
     | Record<string, any>
     | undefined;
   if (!inv) notFound();
 
-  const items = db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort').all(id) as Array<
+  const items = (await db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort').all(id)) as Array<
     Record<string, any>
   >;
-  const payments = db
+  const payments = (await db
     .prepare('SELECT * FROM payments WHERE invoice_id = ? ORDER BY paid_date, rowid')
-    .all(id) as Array<Record<string, any>>;
-  const org = db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId) as Record<string, any>;
+    .all(id)) as Array<Record<string, any>>;
+  const org = (await db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId)) as Record<string, any>;
   const st = effectiveStatus(inv as never);
   const outstanding = Math.max(0, Number(inv.total) - Number(inv.amount_paid));
 

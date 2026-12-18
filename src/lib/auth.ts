@@ -30,11 +30,11 @@ export interface AuthContext {
 export async function createSession(userId: string): Promise<string> {
   const token = newToken();
   const expires = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
-  db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(
+  (await db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(
     token,
     userId,
     expires,
-  );
+  ));
   const jar = await cookies();
   jar.set(COOKIE, token, {
     httpOnly: true,
@@ -50,7 +50,7 @@ export async function destroySession(): Promise<void> {
   try {
     const jar = await cookies();
     const token = jar.get(COOKIE)?.value;
-    if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    if (token) (await db.prepare('DELETE FROM sessions WHERE token = ?').run(token));
     jar.delete(COOKIE);
   } catch {
     /* no cookie store available */
@@ -70,13 +70,13 @@ export async function getSessionToken(): Promise<string | null> {
 export async function getAuth(): Promise<AuthContext | null> {
   const token = await getSessionToken();
   if (!token) return null;
-  const row = db
+  const row = (await db
     .prepare(
       `SELECT u.id, u.name, u.email, u.type, u.title, u.is_superadmin, u.status, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token = ?`,
     )
-    .get(token) as
+    .get(token)) as
     | {
         id: string;
         name: string;
@@ -91,17 +91,17 @@ export async function getAuth(): Promise<AuthContext | null> {
   if (!row) return null;
   if (row.status === 'SUSPENDED') return null; // platform-suspended account
   if (row.expires_at < new Date().toISOString()) {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    (await db.prepare('DELETE FROM sessions WHERE token = ?').run(token));
     return null;
   }
-  const memberships = db
+  const memberships = (await db
     .prepare(
       `SELECT m.org_id, m.role, o.name AS org_name
        FROM memberships m JOIN organizations o ON o.id = m.org_id
        WHERE m.user_id = ? AND m.status = 'ACTIVE'
        ORDER BY CASE m.role WHEN 'OWNER' THEN 0 WHEN 'MANAGER' THEN 1 WHEN 'STAFF' THEN 2 ELSE 3 END`,
     )
-    .all(row.id) as unknown as Membership[];
+    .all(row.id)) as unknown as Membership[];
   const plainMemberships = memberships.map((m) => ({ ...m }));
   return {
     user: { id: row.id, name: row.name, email: row.email, type: row.type, title: row.title, is_superadmin: row.is_superadmin },

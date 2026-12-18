@@ -24,7 +24,7 @@ export default async function SuppliersPage({
 
   const rows = (
     q
-      ? db
+      ? (await db
           .prepare(
             `SELECT s.*,
               (SELECT COALESCE(SUM(total - amount_paid),0) FROM purchases WHERE supplier_id = s.id AND status = 'RECEIVED') AS balance,
@@ -33,8 +33,8 @@ export default async function SuppliersPage({
              FROM suppliers s WHERE s.org_id = ? AND (s.name LIKE ? OR s.gstin LIKE ?)
              ORDER BY s.name`,
           )
-          .all(orgId, `%${q}%`, `%${q}%`)
-      : db
+          .all(orgId, `%${q}%`, `%${q}%`))
+      : (await db
           .prepare(
             `SELECT s.*,
               (SELECT COALESCE(SUM(total - amount_paid),0) FROM purchases WHERE supplier_id = s.id AND status = 'RECEIVED') AS balance,
@@ -42,7 +42,7 @@ export default async function SuppliersPage({
               (SELECT COALESCE(SUM(tax_total),0) FROM purchases WHERE supplier_id = s.id AND status != 'CANCELLED') AS itc
              FROM suppliers s WHERE s.org_id = ? ORDER BY s.name`,
           )
-          .all(orgId)
+          .all(orgId))
   ) as Array<Record<string, any>>;
 
   return (

@@ -23,7 +23,7 @@ export async function GET(req: Request) {
     args.push(source);
   }
   sql += ' ORDER BY p.invoice_date DESC, p.rowid DESC LIMIT 300';
-  return json({ purchases: db.prepare(sql).all(...args) });
+  return json({ purchases: (await db.prepare(sql).all(...args)) });
 }
 
 export async function POST(req: Request) {
@@ -33,9 +33,9 @@ export async function POST(req: Request) {
   const itemsIn: any[] = Array.isArray(b.items) ? b.items : [];
   if (!itemsIn.length) return err('Add at least one line item', 422);
 
-  const org = db
+  const org = (await db
     .prepare('SELECT state_code FROM organizations WHERE id = ?')
-    .get(ctx.orgId) as { state_code: string };
+    .get(ctx.orgId)) as { state_code: string };
 
   let supplierName = String(b.supplier_name || '').trim();
   let supplierGstin: string | null = b.supplier_gstin ?? null;
@@ -43,9 +43,9 @@ export async function POST(req: Request) {
   let supplierState = org.state_code;
 
   if (b.supplier_id) {
-    const s = db
+    const s = (await db
       .prepare('SELECT id, name, gstin, state_code FROM suppliers WHERE id = ? AND org_id = ?')
-      .get(b.supplier_id, ctx.orgId) as
+      .get(b.supplier_id, ctx.orgId)) as
       | { id: string; name: string; gstin: string | null; state_code: string }
       | undefined;
     if (!s) return err('Supplier not found', 404);
@@ -58,7 +58,7 @@ export async function POST(req: Request) {
   // Duplicate supplier invoice detection (tenant-scoped): same supplier + same bill number.
   const refNo = String(b.supplier_invoice_no || b.number || '').trim();
   if (refNo && !b.force) {
-    const dup = db
+    const dup = (await db
       .prepare(
         `SELECT number, invoice_date, supplier_name FROM purchases
          WHERE org_id = ? AND status != 'CANCELLED'
@@ -73,7 +73,7 @@ export async function POST(req: Request) {
         ctx.orgId, refNo, refNo,
         supplierGstin || '', supplierGstin || '',
         supplierGstin || '', supplierName || '',
-      ) as { number: string; invoice_date: string; supplier_name: string } | undefined;
+      )) as { number: string; invoice_date: string; supplier_name: string } | undefined;
     if (dup) {
       return err(
         `Possible duplicate: supplier bill ${refNo} already recorded as ${dup.number} (${dup.supplier_name}, ${dup.invoice_date}). Resubmit with force: true to keep both.`,
@@ -107,9 +107,9 @@ export async function POST(req: Request) {
     let unit = raw.unit || 'PCS';
     let gstRate = Number(raw.gst_rate) || 0;
     if (raw.product_id) {
-      const p = db
+      const p = (await db
         .prepare('SELECT id, hsn_code, unit, gst_rate FROM products WHERE id = ? AND org_id = ?')
-        .get(raw.product_id, ctx.orgId) as
+        .get(raw.product_id, ctx.orgId)) as
         | { id: string; hsn_code: string | null; unit: string; gst_rate: number }
         | undefined;
       if (!p) return err('Selected product was not found in this business', 404);
@@ -142,20 +142,20 @@ export async function POST(req: Request) {
 
   const purchaseId = newId('pur');
   const providedNo = String(b.number || '').trim();
-  let number = providedNo || nextDocNumber(ctx.orgId, 'PURCHASE');
+  let number = providedNo || (await nextDocNumber(ctx.orgId, 'PURCHASE'));
   if (providedNo) {
     // org-unique doc number: on collision (force override / same bill no from
     // another supplier) keep our own sequence; supplier bill no stays in
     // supplier_invoice_no for duplicate detection.
-    const clash = db
+    const clash = (await db
       .prepare('SELECT number FROM purchases WHERE org_id = ? AND number = ?')
-      .get(ctx.orgId, providedNo);
-    if (clash) number = nextDocNumber(ctx.orgId, 'PURCHASE');
+      .get(ctx.orgId, providedNo));
+    if (clash) number = (await nextDocNumber(ctx.orgId, 'PURCHASE'));
   }
 
   try {
-    tx(() => {
-      db.prepare(
+    await tx(async () => {
+      (await db.prepare(
         `INSERT INTO purchases (id, org_id, number, supplier_id, supplier_name, supplier_gstin, invoice_date, due_date,
           status, source, ocr_confidence, subtotal, tax_total, round_off, total, amount_paid, notes, raw_text, created_by, supplier_invoice_no)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
@@ -178,10 +178,11 @@ export async function POST(req: Request) {
         b.raw_text || null,
         ctx.auth.user.id,
         refNo || null,
-      );
-      items.forEach((it, i) => {
+      ));
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
         const r = computeLine(it, interState);
-        db.prepare(
+        (await db.prepare(
           `INSERT INTO purchase_items (id, purchase_id, product_id, description, hsn_code, unit, qty, unit_price,
             gst_rate, line_net, tax_amount, line_total, sort)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -199,27 +200,27 @@ export async function POST(req: Request) {
           r.tax,
           round2(r.taxable + r.tax),
           i,
-        );
+        ));
         if (it.product_id) {
           // Maintain moving weighted-average unit cost for catalogue inventory.
           // Quantity is read before this receipt is added to stock.
-          const product = db
+          const product = (await db
             .prepare('SELECT purchase_price FROM products WHERE id = ? AND org_id = ?')
-            .get(it.product_id, ctx.orgId) as { purchase_price: number } | undefined;
+            .get(it.product_id, ctx.orgId)) as { purchase_price: number } | undefined;
           if (!product) throw new Error('Purchase product is missing or belongs to another organisation');
-          const stock = db
+          const stock = (await db
             .prepare('SELECT COALESCE(SUM(qty), 0) AS qty FROM inventory_levels WHERE org_id = ? AND product_id = ?')
-            .get(ctx.orgId, it.product_id) as { qty: number };
+            .get(ctx.orgId, it.product_id)) as { qty: number };
           const existingQty = Math.max(0, Number(stock.qty) || 0);
           const existingCost = Math.max(0, Number(product.purchase_price) || 0);
           const nextQty = existingQty + it.qty;
           const weightedCost = nextQty > 0
             ? round2(((existingQty * existingCost) + (it.qty * it.unit_price)) / nextQty)
             : round2(it.unit_price);
-          db.prepare('UPDATE products SET purchase_price = ? WHERE id = ? AND org_id = ?')
-            .run(weightedCost, it.product_id, ctx.orgId);
+          (await db.prepare('UPDATE products SET purchase_price = ? WHERE id = ? AND org_id = ?')
+            .run(weightedCost, it.product_id, ctx.orgId));
 
-          moveStock({
+          await moveStock({
             orgId: ctx.orgId,
             productId: it.product_id,
             warehouseId: null,
@@ -231,8 +232,8 @@ export async function POST(req: Request) {
             createdBy: ctx.auth.user.id,
           });
         }
-      });
-      postPurchase(
+      }
+      await postPurchase(
         {
           id: purchaseId,
           org_id: ctx.orgId,
@@ -252,6 +253,6 @@ export async function POST(req: Request) {
     return err(`Could not create purchase: ${(e as Error).message}`, 500);
   }
 
-  writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'PURCHASE_CREATED', entity: 'purchase', entityId: purchaseId, details: { number, total, source: b.source } });
+  await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'PURCHASE_CREATED', entity: 'purchase', entityId: purchaseId, details: { number, total, source: b.source } });
   return json({ id: purchaseId, number }, 201);
 }

@@ -14,21 +14,21 @@ export default async function NewInvoicePage() {
   const orgId = await resolveOrgId(auth, new URL('/invoices/new', 'http://internal'));
   if (!orgId) redirect('/dashboard');
 
-  const org = db
+  const org = (await db
     .prepare('SELECT state_code, state_name FROM organizations WHERE id = ?')
-    .get(orgId) as { state_code: string; state_name: string };
+    .get(orgId)) as { state_code: string; state_name: string };
 
-  const customers = db
+  const customers = (await db
     .prepare('SELECT id, name, gstin, state_code, state_name FROM customers WHERE org_id = ? ORDER BY name')
-    .all(orgId) as Array<{ id: string; name: string; gstin: string | null; state_code: string; state_name: string }>;
+    .all(orgId)) as Array<{ id: string; name: string; gstin: string | null; state_code: string; state_name: string }>;
 
-  const products = db
+  const products = (await db
     .prepare(
       `SELECT p.id, p.sku, p.name, p.hsn_code, p.unit, p.gst_rate, p.sale_price,
               COALESCE((SELECT SUM(qty) FROM inventory_levels il WHERE il.product_id = p.id), 0) AS stock
        FROM products p WHERE p.org_id = ? AND p.status = 'ACTIVE' ORDER BY p.name`,
     )
-    .all(orgId) as Array<{
+    .all(orgId)) as Array<{
     id: string;
     sku: string;
     name: string;

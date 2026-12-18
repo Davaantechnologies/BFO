@@ -9,6 +9,6 @@ export async function GET(req: Request) {
   if (ctx instanceof Response) return ctx;
   const q = (new URL(req.url).searchParams.get('q') || '').slice(0, 120);
   if (q.length === 1 && !/\d/.test(q)) return json({ results: [], query: q });
-  const results = searchOrg(ctx.orgId, q);
+  const results = (await searchOrg(ctx.orgId, q));
   return json({ results, query: q, engine: 'bm25' });
 }
