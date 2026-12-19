@@ -6,6 +6,7 @@ import { json, err, readJson, requireFields, assertSameOrigin } from '@/lib/api'
 import { ensureAccounts } from '@/lib/accounting';
 import { isValidGstin, STATE_CODES } from '@/lib/gst';
 import { writeAudit } from '@/lib/audit';
+import { isRateLimited, recordAttempt, clientIp } from '@/lib/rate-limit';
 
 function addDays(d: Date, days: number) {
   const x = new Date(d);
@@ -18,11 +19,18 @@ export async function POST(req: Request) {
   if (originError) return originError;
   await ensureSeeded();
   const body = await readJson(req);
+  const ip = clientIp(req);
+  const regKey = `register:${ip}`;
+  const retryAfter = isRateLimited(regKey, 20, 60 * 60_000);
+  if (retryAfter > 0) {
+    return err('Too many signup attempts. Please wait and try again.', 429, { retryAfterSec: retryAfter });
+  }
+  recordAttempt(regKey, 60 * 60_000);
   const missing = requireFields(body, ['name', 'email', 'password', 'orgName']);
   if (missing) return err(`Missing field: ${missing}`, 422);
   const email = String(body.email).trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err('Enter a valid email address', 422);
-  if (String(body.password).length < 6) return err('Password must be at least 6 characters', 422);
+  if (String(body.password).length < 8) return err('Password must be at least 8 characters', 422);
 
   const gstin = String(body.gstin || '').toUpperCase().trim() || null;
   if (gstin && !isValidGstin(gstin)) return err('GSTIN format is invalid', 422);
