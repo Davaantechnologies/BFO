@@ -1,4 +1,4 @@
-import { getAuth } from './auth';
+import { getAuth, isSuperadmin } from './auth';
 import { assertSameOrigin, err } from './api';
 
 /**
@@ -17,11 +17,4 @@ export async function guardAdmin(req: Request): Promise<{ auth: NonNullable<Awai
   return { auth };
 }
 
-export function isSuperadmin(auth: { user: { email: string; is_superadmin?: number } }): boolean {
-  if (auth.user.is_superadmin === 1) return true;
-  const envList = (process.env.BFO_SUPERADMIN_EMAILS || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  return envList.includes(auth.user.email.toLowerCase());
-}
+export { isSuperadmin };

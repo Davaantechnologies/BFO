@@ -362,11 +362,19 @@ async function main() {
   t('admin can suspend workspace', sus.status === 200 && sus.json?.status === 'SUSPENDED', String(sus.status));
   const blockedWrite = await reg.req('POST', '/api/expenses', { spent_date: '2026-12-01', category_code: '5900', amount: 10 });
   t('suspended workspace writes blocked (403)', blockedWrite.status === 403, String(blockedWrite.status));
+  const allowedRead = await reg.req('GET', '/api/invoices');
+  t('suspended workspace reads allowed (200)', allowedRead.status === 200, String(allowedRead.status));
   const rea = await owner.req('PATCH', `/api/admin/orgs/${orgId}`, { status: 'ACTIVE' });
   t('admin can reactivate workspace', rea.status === 200 && rea.json?.status === 'ACTIVE', String(rea.status));
 
   const expTrial = await owner.req('PATCH', `/api/admin/orgs/${orgId}`, { trialDays: -1 });
   t('admin can expire a trial', expTrial.status === 200, String(expTrial.status));
+  const overviewAfterExpire = await owner.req('GET', '/api/admin/overview');
+  t(
+    'admin overview counts expired trials',
+    overviewAfterExpire.status === 200 && (overviewAfterExpire.json?.trials?.expired ?? 0) >= 1,
+    String(overviewAfterExpire.json?.trials?.expired),
+  );
   const expiredWrite = await reg.req('POST', '/api/expenses', { spent_date: '2026-12-01', category_code: '5900', amount: 10 });
   t('expired trial blocks writes (402)', expiredWrite.status === 402 && expiredWrite.json?.code === 'TRIAL_EXPIRED', `${expiredWrite.status} ${expiredWrite.json?.code || ''}`);
   const clearTrial = await owner.req('PATCH', `/api/admin/orgs/${orgId}`, { clearTrial: true });

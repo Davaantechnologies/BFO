@@ -19,15 +19,22 @@ export async function GET(req: Request) {
     plan: string;
     n: number;
   }>;
-  const invoices = (await db.prepare(`SELECT COUNT(*) AS n FROM invoices`).get()) as { n: number };
-  const invoiceValue = (await db
-    .prepare(`SELECT COALESCE(SUM(total), 0) AS n FROM invoices WHERE status != 'CANCELLED'`)
+  // "Issued" = SENT | PARTIAL | PAID: DRAFT has not been billed yet and
+  // CANCELLED never counts. This drives both the count and the ₹ billed figure.
+  const ISSUED = `status IN ('SENT','PARTIAL','PAID')`;
+  const invoices = (await db
+    .prepare(`SELECT COUNT(*) AS n FROM invoices WHERE ${ISSUED}`)
     .get()) as { n: number };
+  const invoiceValue = (await db
+    .prepare(`SELECT COALESCE(SUM(total), 0) AS n FROM invoices WHERE ${ISSUED}`)
+    .get()) as { n: number };
+  // trial_ends_at is stored as ISO-8601 ('…THH:MM:SS.sssZ'); datetime() on both
+  // sides normalises to 'YYYY-MM-DD HH:MM:SS' so same-day comparisons are exact.
   const activeTrials = (await db
-    .prepare(`SELECT COUNT(*) AS n FROM organizations WHERE trial_ends_at IS NOT NULL AND trial_ends_at >= datetime('now')`)
+    .prepare(`SELECT COUNT(*) AS n FROM organizations WHERE trial_ends_at IS NOT NULL AND datetime(trial_ends_at) >= datetime('now')`)
     .get()) as { n: number };
   const expiredTrials = (await db
-    .prepare(`SELECT COUNT(*) AS n FROM organizations WHERE trial_ends_at IS NOT NULL AND trial_ends_at < datetime('now')`)
+    .prepare(`SELECT COUNT(*) AS n FROM organizations WHERE trial_ends_at IS NOT NULL AND datetime(trial_ends_at) < datetime('now')`)
     .get()) as { n: number };
   const recentOrgs = (await db
     .prepare(`SELECT id, name, plan, status, trial_ends_at, created_at FROM organizations ORDER BY created_at DESC LIMIT 8`)

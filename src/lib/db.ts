@@ -204,6 +204,13 @@ function ensurePgSchema(): Promise<void> {
 export function toPostgres(sql: string): { text: string; values_marker_count: number } {
   let s = sql;
   s = s.replace(/datetime\('now'\)/g, "to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')");
+  // datetime(<column>) — normalise stored text timestamps (ISO-8601 with
+  // 'T'/'Z' or SQLite 'YYYY-MM-DD HH:MM:SS') to 'YYYY-MM-DD HH24:MI:SS' UTC so
+  // they compare correctly against datetime('now').
+  s = s.replace(
+    /\bdatetime\(\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s*\)/g,
+    "to_char(($1)::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')",
+  );
   s = s.replace(/\bGROUP_CONCAT\(/gi, 'string_agg(');
   s = s.replace(/\bIFNULL\(/gi, 'COALESCE(');
   s = s.replace(/\bNOT\s+LIKE\b/gi, 'NOT ILIKE');

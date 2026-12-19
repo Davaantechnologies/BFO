@@ -146,3 +146,17 @@ export async function setActiveOrg(auth: AuthContext, orgId: string): Promise<bo
 export function roleFor(auth: AuthContext, orgId: string): Role | null {
   return auth.memberships.find((m) => m.org_id === orgId)?.role ?? null;
 }
+
+/**
+ * Platform (superadmin) check — the single source of truth used by the
+ * Platform navigation, the admin guards and the trial/plan write exemption.
+ * DB flag first, then the BFO_SUPERADMIN_EMAILS env fallback.
+ */
+export function isSuperadmin(auth: { user: { email: string; is_superadmin?: number } }): boolean {
+  if (auth.user.is_superadmin === 1) return true;
+  const envList = (process.env.BFO_SUPERADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return envList.includes(auth.user.email.toLowerCase());
+}
