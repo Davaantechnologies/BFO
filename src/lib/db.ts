@@ -48,6 +48,21 @@ if (dialect === 'sqlite' && isProductionRuntime) {
 
 export type RunResult = { changes: number; lastInsertRowid: number };
 
+/**
+ * Driver-level database failure. The message shown to clients is generic so
+ * constraint names, column names and connection details never leak through
+ * API error responses; the original error is logged server-side only.
+ */
+export class DbError extends Error {
+  constructor(cause: unknown) {
+    super('Database operation failed');
+    this.name = 'DbError';
+    console.error('[bfo] db error:', cause);
+  }
+}
+
+const dbErr = (e: unknown): DbError => (e instanceof DbError ? e : new DbError(e));
+
 export interface Statement {
   get(...args: unknown[]): Promise<any>;
   all(...args: unknown[]): Promise<any[]>;
@@ -172,8 +187,22 @@ const pgPool: Pool | null =
 
 let pgSchemaPromise: Promise<void> | null = null;
 
+/**
+ * Schema application at runtime. Default: ON in development, OFF in
+ * production — production releases run `npm run db:migrate` with an owner
+ * credential instead of letting the app runtime (restricted bfo_app role)
+ * execute DDL. Set BFO_DB_AUTO_MIGRATE=true/false to override explicitly.
+ */
+function autoMigrateEnabled(): boolean {
+  const v = process.env.BFO_DB_AUTO_MIGRATE?.trim();
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  return process.env.NODE_ENV !== 'production';
+}
+
 /** Apply supabase/schema.sql once per process (fully idempotent). */
 function ensurePgSchema(): Promise<void> {
+  if (!autoMigrateEnabled()) return Promise.resolve();
   if (!pgSchemaPromise) {
     pgSchemaPromise = (async () => {
       const file = path.join(process.cwd(), 'supabase', 'schema.sql');
@@ -278,10 +307,18 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
   };
   try {
     return await txStore.run(handle, async () => {
-      await client.query('BEGIN');
+      try {
+        await client.query('BEGIN');
+      } catch (e) {
+        throw dbErr(e);
+      }
       try {
         const result = await fn();
-        await client.query('COMMIT');
+        try {
+          await client.query('COMMIT');
+        } catch (e) {
+          throw dbErr(e);
+        }
         return result;
       } catch (e) {
         try {
@@ -319,10 +356,18 @@ async function sqliteTx<T>(fn: () => Promise<T> | T): Promise<T> {
   };
   return sqliteEnqueue(() =>
     txStore.run(handle, async () => {
-      raw.exec('BEGIN');
+      try {
+        raw.exec('BEGIN');
+      } catch (e) {
+        throw dbErr(e);
+      }
       try {
         const result = await fn();
-        raw.exec('COMMIT');
+        try {
+          raw.exec('COMMIT');
+        } catch (e) {
+          throw dbErr(e);
+        }
         return result;
       } catch (e) {
         try {
@@ -341,26 +386,34 @@ async function sqliteTx<T>(fn: () => Promise<T> | T): Promise<T> {
 // ---------------------------------------------------------------------------
 
 async function execute(sql: string, args: unknown[], kind: 'get' | 'all' | 'run'): Promise<any> {
-  const inTx = txStore.getStore();
-  if (inTx) return inTx.query(sql, args, kind);
-  if (dialect === 'postgres') {
-    await ensurePgSchema();
-    return pgRun(pgPool!, sql, args, kind);
+  try {
+    const inTx = txStore.getStore();
+    if (inTx) return await inTx.query(sql, args, kind);
+    if (dialect === 'postgres') {
+      await ensurePgSchema();
+      return await pgRun(pgPool!, sql, args, kind);
+    }
+    return await sqliteEnqueue(() => sqliteRawQuery(sqliteRaw!, sql, args, kind));
+  } catch (e) {
+    throw dbErr(e);
   }
-  return sqliteEnqueue(() => sqliteRawQuery(sqliteRaw!, sql, args, kind));
 }
 
 async function execSql(sql: string): Promise<void> {
-  const inTx = txStore.getStore();
-  if (inTx) return inTx.exec(sql);
-  if (dialect === 'postgres') {
-    await ensurePgSchema();
-    await pgPool!.query(sql);
-    return;
+  try {
+    const inTx = txStore.getStore();
+    if (inTx) return await inTx.exec(sql);
+    if (dialect === 'postgres') {
+      await ensurePgSchema();
+      await pgPool!.query(sql);
+      return;
+    }
+    await sqliteEnqueue(() => {
+      sqliteRaw!.exec(sql);
+    });
+  } catch (e) {
+    throw dbErr(e);
   }
-  await sqliteEnqueue(() => {
-    sqliteRaw!.exec(sql);
-  });
 }
 
 export const db: Db = {

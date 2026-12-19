@@ -78,6 +78,11 @@ async function page(c: Client, path: string, marker: string): Promise<void> {
 async function main() {
   console.log(`— smoke against ${BASE} —`);
 
+  // ===== health =====
+  const healthRes = await fetch(`${BASE}/api/health`);
+  const healthJson = (await healthRes.json().catch(() => ({}))) as { status?: string };
+  t('health endpoint reports ok', healthRes.status === 200 && healthJson.status === 'ok', String(healthRes.status));
+
   // ===== auth =====
   const owner = await login('owner@demo.com');
   t('login owner', true);
@@ -194,6 +199,31 @@ async function main() {
   t('invoice pay', pay.status === 201, String(pay.status));
   const invAfter = await owner.req('GET', `/api/invoices/${invId}`);
   t('invoice marked paid', invAfter.json?.invoice?.amount_paid === invAfter.json?.invoice?.total);
+
+  // ===== cross-tenant isolation (second synthetic organization) =====
+  const xt = new Client();
+  const xtReg = await xt.req('POST', '/api/auth/register', {
+    name: 'Isolation Co',
+    email: `${uniq()}@example.com`,
+    password: 'test1234',
+    orgName: 'Isolation Co Pvt',
+    stateCode: '27',
+  });
+  t('second org registers', xtReg.status === 201, String(xtReg.status));
+  const xtInvoice = await xt.req('GET', `/api/invoices/${invId}`);
+  t('cross-tenant invoice read blocked (404)', xtInvoice.status === 404, String(xtInvoice.status));
+  const xtList = await xt.req('GET', '/api/invoices');
+  t(
+    'cross-tenant invoice list isolated',
+    xtList.status === 200 && !(xtList.json?.invoices ?? []).some((i: { id?: string }) => i.id === invId),
+    `${xtList.status} n=${(xtList.json?.invoices ?? []).length}`,
+  );
+  const xtCustomers = await xt.req('GET', '/api/customers');
+  t(
+    'cross-tenant customers isolated',
+    xtCustomers.status === 200 && (xtCustomers.json?.customers ?? []).length === 0,
+    String((xtCustomers.json?.customers ?? []).length),
+  );
 
   // ===== purchases + duplicate detection =====
   const supplierGstin = '27AAECS1234M1ZQ';
@@ -341,6 +371,26 @@ async function main() {
   t('non-superadmin blocked from admin API (403)', staffAdmin.status === 403, String(staffAdmin.status));
 
   // ===== signup →1-month trial → onboarding → suspend lifecycle =====
+  const shortPw = await new Client().req('POST', '/api/auth/register', {
+    name: 'Short PW',
+    email: `${uniq()}@example.com`,
+    password: 'short1',
+    orgName: 'Short PW Org',
+  });
+  t('short password rejected (422)', shortPw.status === 422, String(shortPw.status));
+
+  const bfEmail = `brute-${Date.now().toString(36)}@example.com`;
+  let bfStatus = 0;
+  for (let i = 0; i < 6; i++) {
+    const r = await fetch(`${BASE}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: bfEmail, password: 'wrong-password-1' }),
+    });
+    bfStatus = r.status;
+  }
+  t('login brute force blocked (429)', bfStatus === 429, String(bfStatus));
+
   const regEmail = `${uniq()}@example.com`;
   const reg = new Client();
   const regR = await reg.req('POST', '/api/auth/register', {
