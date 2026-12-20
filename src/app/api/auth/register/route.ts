@@ -15,6 +15,9 @@ function addDays(d: Date, days: number) {
 }
 
 export async function POST(req: Request) {
+  if (process.env.BFO_AUTH_PROVIDER === 'supabase') {
+    return err('BFO is invite-only during the secured production rollout. Public registration is disabled.', 403);
+  }
   const originError = assertSameOrigin(req);
   if (originError) return originError;
   await ensureSeeded();
