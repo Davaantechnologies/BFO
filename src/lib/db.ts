@@ -82,7 +82,7 @@ function sslFromUrl(url: string): { rejectUnauthorized: boolean } | undefined {
   if (mode === 'disable' || mode === 'allow' || mode === 'prefer') return undefined;
   // require / verify-ca / verify-full: Supabase pooler presents certs that
   // need this in the Vercel/serverless runtime; toggle via PG_SSL_REJECT_UNAUTHORIZED=true.
-  const reject = process.env.PG_SSL_REJECT_UNAUTHORIZED === 'true';
+  const reject = process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false';
   return { rejectUnauthorized: reject };
 }
 
@@ -322,6 +322,13 @@ async function execSql(sql: string): Promise<void> {
 /** Production app processes may only connect as the least-privilege RLS role. */
 export async function assertRuntimeDatabaseRole(): Promise<void> {
   if (process.env.NODE_ENV !== 'production') return;
+  const sslMode = /[?&]sslmode=([a-z]+)/i.exec(pgUrl)?.[1]?.toLowerCase();
+  if (!sslMode || !['require', 'verify-ca', 'verify-full'].includes(sslMode)) {
+    throw new Error('BFO production DATABASE_URL must require TLS (sslmode=require or stricter)');
+  }
+  if (process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'true') {
+    throw new Error('BFO production must verify the PostgreSQL TLS certificate (PG_SSL_REJECT_UNAUTHORIZED=true)');
+  }
   const result = await requirePool().query(
     `SELECT current_user AS role_name, r.rolsuper, r.rolbypassrls
      FROM pg_roles r WHERE r.rolname = current_user`,
