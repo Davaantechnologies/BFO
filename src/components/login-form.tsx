@@ -12,7 +12,7 @@ const DEMO = [
   { email: 'ca@demo.com', label: 'Chartered Accountant', desc: 'Professional console — 3 clients' },
 ];
 
-export function LoginForm({ demoEnabled }: { demoEnabled: boolean }) {
+export function LoginForm({ demoEnabled, inviteOnly = false }: { demoEnabled: boolean; inviteOnly?: boolean }) {
   const router = useRouter();
   const [email, setEmail] = useState(demoEnabled ? 'owner@demo.com' : '');
   const [password, setPassword] = useState(demoEnabled ? 'demo123' : '');
@@ -155,12 +155,18 @@ export function LoginForm({ demoEnabled }: { demoEnabled: boolean }) {
           </div>
           ) : null}
 
-          <p className="mt-6 text-center text-sm text-ink-500">
-            New business?{' '}
-            <Link href="/register" className="font-semibold text-brand-600 hover:underline">
-              Start your 1-month free trial
-            </Link>
-          </p>
+          {inviteOnly ? (
+            <p className="mt-6 text-center text-sm text-ink-500">
+              BFO access is invitation-only during the secured launch. Use the account invited by the platform administrator.
+            </p>
+          ) : (
+            <p className="mt-6 text-center text-sm text-ink-500">
+              New business?{' '}
+              <Link href="/register" className="font-semibold text-brand-600 hover:underline">
+                Start your 1-month free trial
+              </Link>
+            </p>
+          )}
         </div>
       </div>
     </div>
