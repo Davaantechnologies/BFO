@@ -460,3 +460,9 @@ ALTER TABLE gstr2b_records ALTER COLUMN sgst TYPE NUMERIC USING sgst::NUMERIC;
 ALTER TABLE gstr2b_records ALTER COLUMN igst TYPE NUMERIC USING igst::NUMERIC;
 ALTER TABLE gstr2b_records ALTER COLUMN total_tax TYPE NUMERIC USING total_tax::NUMERIC;
 ALTER TABLE expenses ALTER COLUMN amount TYPE NUMERIC USING amount::NUMERIC;
+
+-- ── Platform (internal team) access tiers ────────────────────────────────
+-- NULL = no platform access. ADMIN = full, SUPPORT = read-only across
+-- workspaces, BILLING = plan/trial management. The is_superadmin flag and
+-- BFO_SUPERADMIN_EMAILS env remain the founder-level ADMIN switch.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS platform_role TEXT;

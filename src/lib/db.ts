@@ -161,6 +161,8 @@ export function toPostgres(sql: string): { text: string; values_marker_count: nu
     /\bdatetime\(\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s*\)/g,
     "to_char(($1)::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')",
   );
+  // datetime(?) — same normalisation for a bound ISO-8601 parameter.
+  s = s.replace(/\bdatetime\(\s*\?\s*\)/g, "to_char((?)::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')");
   s = s.replace(/\bGROUP_CONCAT\(/gi, 'string_agg(');
   s = s.replace(/\bIFNULL\(/gi, 'COALESCE(');
   s = s.replace(/\bNOT\s+LIKE\b/gi, 'NOT ILIKE');

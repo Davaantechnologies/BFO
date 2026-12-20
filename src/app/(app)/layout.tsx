@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
-import { getAuth, resolveOrgId, isSuperadmin } from '@/lib/auth';
+import { getAuth, resolveOrgId } from '@/lib/auth';
+import { platformRole } from '@/lib/admin';
 import { ensureSeeded } from '@/lib/bootstrap';
 import { AppShell } from '@/components/shell';
 import { db } from '@/lib/db';
@@ -26,7 +27,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         memberships={auth.memberships}
         activeOrg={activeOrg}
         logoUrl={orgRow?.logo_url || null}
-        isSuperadmin={isSuperadmin(auth)}
+        hasPlatformAccess={platformRole(auth) !== null}
         trialEndsAt={orgRow?.trial_ends_at ?? null}
         orgStatus={orgRow?.status ?? null}
       >

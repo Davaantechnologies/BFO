@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { json, err, readJson } from '@/lib/api';
-import { guardAdmin } from '@/lib/admin';
+import { guardAdmin, canPlatform } from '@/lib/admin';
 import { writeAudit } from '@/lib/audit';
 
 /** GET /api/admin/users/:id — one account with all memberships. */
@@ -25,6 +25,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const g = await guardAdmin(req);
   if (g instanceof Response) return g;
+  if (!canPlatform(g.auth, 'write')) return err('Administrator role required to suspend accounts', 403);
   const { id } = await ctx.params;
   const auth = g.auth;
   if (id === auth.user.id) return err('You cannot suspend your own account', 422);

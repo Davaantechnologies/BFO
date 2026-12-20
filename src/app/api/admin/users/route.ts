@@ -11,7 +11,7 @@ export async function GET(req: Request) {
 
   const users = (await db
     .prepare(
-      `SELECT u.id, u.name, u.email, u.type, u.title, u.status, u.is_superadmin, u.created_at,
+      `SELECT u.id, u.name, u.email, u.type, u.title, u.status, u.is_superadmin, u.platform_role, u.created_at,
               (SELECT GROUP_CONCAT(o.name, ', ') FROM memberships m
                  JOIN organizations o ON o.id = m.org_id WHERE m.user_id = u.id) AS orgs,
               (SELECT COUNT(*) FROM memberships m WHERE m.user_id = u.id) AS org_count

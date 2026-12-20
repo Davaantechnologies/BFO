@@ -39,6 +39,31 @@ export async function GET(req: Request) {
   const recentOrgs = (await db
     .prepare(`SELECT id, name, plan, status, trial_ends_at, created_at FROM organizations ORDER BY created_at DESC LIMIT 8`)
     .all()) as Array<Record<string, unknown>>;
+  // Growth: signups in the last 7/30 days (datetime(?) normalises the bound ISO param).
+  const since7 = new Date(Date.now() - 7 * 86400000).toISOString();
+  const since30 = new Date(Date.now() - 30 * 86400000).toISOString();
+  const signups7 = (await db
+    .prepare(`SELECT COUNT(*) AS n FROM organizations WHERE datetime(created_at) >= datetime(?)`)
+    .get(since7)) as { n: number };
+  const signups30 = (await db
+    .prepare(`SELECT COUNT(*) AS n FROM organizations WHERE datetime(created_at) >= datetime(?)`)
+    .get(since30)) as { n: number };
+  // Payments actually collected against issued invoices (per-tenant invoice payments).
+  const collected = (await db
+    .prepare(`SELECT COALESCE(SUM(amount_paid), 0) AS n FROM invoices`)
+    .get()) as { n: number };
+  // Active workspaces by plan → MRR estimate (list prices; real revenue arrives with Razorpay).
+  const activeByPlan = (await db
+    .prepare(`SELECT plan, COUNT(*) AS n FROM organizations WHERE status = 'ACTIVE' GROUP BY plan`)
+    .all()) as Array<{ plan: string; n: number }>;
+  // Trials ending within 7 days (conversion runway).
+  const soon7 = new Date(Date.now() + 7 * 86400000).toISOString();
+  const expiringSoon = (await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM organizations
+       WHERE trial_ends_at IS NOT NULL AND datetime(trial_ends_at) >= datetime('now') AND datetime(trial_ends_at) <= datetime(?)`,
+    )
+    .get(soon7)) as { n: number };
 
   const countBy = (rows: Array<{ status: string; n: number }>, status: string) =>
     rows.find((r) => r.status === status)?.n ?? 0;
@@ -55,8 +80,10 @@ export async function GET(req: Request) {
       active: countBy(users, 'ACTIVE'),
       suspended: countBy(users, 'SUSPENDED'),
     },
-    trials: { active: activeTrials.n, expired: expiredTrials.n },
-    revenue: { invoices: invoices.n, total: invoiceValue.n },
+    trials: { active: activeTrials.n, expired: expiredTrials.n, expiringSoon: expiringSoon.n },
+    revenue: { invoices: invoices.n, total: invoiceValue.n, collected: collected.n },
+    signups: { d7: signups7.n, d30: signups30.n },
+    activeByPlan: Object.fromEntries(activeByPlan.map((p) => [p.plan, p.n])),
     recentOrgs,
   });
 }

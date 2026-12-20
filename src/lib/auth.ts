@@ -13,6 +13,8 @@ export interface SessionUser {
   type: string;
   title: string | null;
   is_superadmin?: number;
+  /** Internal-team platform access tier (ADMIN | SUPPORT | BILLING), null = none. */
+  platform_role?: string | null;
 }
 
 export interface Membership {
@@ -72,7 +74,7 @@ export async function getAuth(): Promise<AuthContext | null> {
   if (!token) return null;
   const row = (await db
     .prepare(
-      `SELECT u.id, u.name, u.email, u.type, u.title, u.is_superadmin, u.status, s.expires_at
+      `SELECT u.id, u.name, u.email, u.type, u.title, u.is_superadmin, u.platform_role, u.status, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token = ?`,
     )
@@ -84,6 +86,7 @@ export async function getAuth(): Promise<AuthContext | null> {
         type: string;
         title: string | null;
         is_superadmin: number;
+        platform_role: string | null;
         status: string;
         expires_at: string;
       }
@@ -104,7 +107,7 @@ export async function getAuth(): Promise<AuthContext | null> {
     .all(row.id)) as unknown as Membership[];
   const plainMemberships = memberships.map((m) => ({ ...m }));
   return {
-    user: { id: row.id, name: row.name, email: row.email, type: row.type, title: row.title, is_superadmin: row.is_superadmin },
+    user: { id: row.id, name: row.name, email: row.email, type: row.type, title: row.title, is_superadmin: row.is_superadmin, platform_role: row.platform_role },
     memberships: plainMemberships,
     primaryOrg: plainMemberships[0] ?? null,
   };
