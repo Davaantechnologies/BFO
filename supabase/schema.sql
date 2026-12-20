@@ -468,6 +468,22 @@ ALTER TABLE expenses ALTER COLUMN amount TYPE NUMERIC USING amount::NUMERIC;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS platform_role TEXT;
 
 
+-- Standalone PostgreSQL test compatibility. On Supabase these managed Auth
+-- objects already exist and are left untouched.
+DO $$ BEGIN
+  IF to_regnamespace('auth') IS NULL THEN CREATE SCHEMA auth; END IF;
+  IF to_regclass('auth.users') IS NULL THEN
+    CREATE TABLE auth.users (id uuid PRIMARY KEY, email text, email_confirmed_at timestamptz);
+  END IF;
+  IF to_regprocedure('auth.uid()') IS NULL THEN
+    EXECUTE $create$
+      CREATE FUNCTION auth.uid() RETURNS uuid
+      LANGUAGE sql STABLE
+      AS 'SELECT NULLIF(current_setting(''request.jwt.claim.sub'', true), '''')::uuid'
+    $create$;
+  END IF;
+END $$;
+
 -- Runtime role and public Data API lockdown. Provision LOGIN/password only in the secret manager.
 DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='bfo_app') THEN CREATE ROLE bfo_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; END IF; END $$;
 GRANT USAGE ON SCHEMA public TO bfo_app;
