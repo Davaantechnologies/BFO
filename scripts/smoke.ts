@@ -433,6 +433,11 @@ async function main() {
       typeof createdMember.json?.temporaryPassword === 'string' && createdMember.json.temporaryPassword.length >= 8,
     `${createdMember.status} ${createdMember.text.slice(0, 120)}`,
   );
+  const memberLogin = await new Client().req('POST', '/api/auth/login', {
+    email: createdMember.json?.user?.email,
+    password: createdMember.json?.temporaryPassword,
+  });
+  t('new tenant member can sign in with generated temporary password', memberLogin.status === 200, String(memberLogin.status));
   const memberId = String(createdMember.json?.user?.id || '');
   const memberRole = await owner.req('PATCH', `/api/admin/orgs/${tenantId}`, {
     memberAction: 'role', userId: memberId, role: 'MANAGER',
@@ -448,6 +453,31 @@ async function main() {
   const tenantDetailAfterRemove = await owner.req('GET', `/api/admin/orgs/${tenantId}`);
   const revokedMember = (tenantDetailAfterRemove.json?.members || []).find((m: any) => m.id === memberId);
   t('revoked member remains in audit-friendly history', revokedMember?.status === 'REVOKED');
+  const readdedMember = await owner.req('POST', `/api/admin/orgs/${tenantId}`, {
+    email: createdMember.json?.user?.email, role: 'STAFF',
+  });
+  t('platform admin can restore a revoked tenant membership', readdedMember.status === 201 && readdedMember.json?.accountCreated === false);
+
+  const freshOwnerEmail = `${uniq()}@example.com`;
+  const tenantWithNewOwner = await owner.req('POST', '/api/admin/orgs', {
+    name: `New Owner Tenant ${uniq()}`, ownerEmail: freshOwnerEmail, ownerName: 'Platform Provisioned Owner', plan: 'GO', trialDays: 14,
+  });
+  t(
+    'platform admin creates tenant and a brand-new owner account together',
+    tenantWithNewOwner.status === 201 && tenantWithNewOwner.json?.accountCreated === true &&
+      typeof tenantWithNewOwner.json?.temporaryPassword === 'string' && tenantWithNewOwner.json.temporaryPassword.length >= 8,
+    `${tenantWithNewOwner.status} ${tenantWithNewOwner.text.slice(0, 120)}`,
+  );
+  const freshOwnerLogin = await new Client().req('POST', '/api/auth/login', {
+    email: freshOwnerEmail, password: tenantWithNewOwner.json?.temporaryPassword,
+  });
+  t('new tenant owner can sign in with generated temporary password', freshOwnerLogin.status === 200, String(freshOwnerLogin.status));
+  const newOwnerDetail = await owner.req('GET', `/api/admin/orgs/${tenantWithNewOwner.json?.orgId}`);
+  t(
+    'new tenant is linked to the provisioned OWNER account',
+    newOwnerDetail.status === 200 && newOwnerDetail.json?.members?.some((m: any) => m.email === freshOwnerEmail && m.role === 'OWNER'),
+    String(newOwnerDetail.status),
+  );
   const staffTenantAdd = await staff.req('POST', `/api/admin/orgs/${tenantId}`, {
     email: 'x@example.com', role: 'STAFF',
   });
