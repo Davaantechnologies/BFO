@@ -97,8 +97,8 @@ jobs:
           echo "server failed to become healthy"
           cat server.log || true
           exit 1
-      - name: Seed demo data
-        run: npm run db:seed -- --force
+      - name: Seed disposable CI demo data
+        run: NODE_ENV=test npm run db:seed -- --force
       - name: Smoke tests
         run: npm run smoke
       - name: Server logs on failure
