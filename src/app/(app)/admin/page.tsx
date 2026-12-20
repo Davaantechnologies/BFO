@@ -8,10 +8,15 @@ import { ArrowRight, Building2, Users, Receipt, Sparkles } from 'lucide-react';
 type Overview = {
   orgs: { total: number; active: number; suspended: number; byPlan: Record<string, number> };
   users: { total: number; active: number; suspended: number };
-  trials: { active: number; expired: number };
-  revenue: { invoices: number; total: number };
+  trials: { active: number; expired: number; expiringSoon: number };
+  revenue: { invoices: number; total: number; collected: number };
+  signups: { d7: number; d30: number };
+  activeByPlan: Record<string, number>;
   recentOrgs: Array<Record<string, unknown>>;
 };
+
+// List prices (monthly) — MRR estimate until Razorpay real payments land.
+const PLAN_PRICE: Record<string, number> = { GO: 349, PLUS: 749, PRO: 1499 };
 
 const money = (n: number) => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 const shortDate = (d: unknown) => (d ? new Date(String(d)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
@@ -30,11 +35,17 @@ export default function AdminOverviewPage() {
   if (error) return <PageHeader title="Platform · Overview" subtitle={error} />;
   if (!data) return <PageHeader title="Platform · Overview" subtitle="Loading platform stats…" />;
 
+  const mrr = Object.entries(data.activeByPlan || {}).reduce(
+    (a, [plan, n]) => a + (PLAN_PRICE[plan] || 0) * Number(n || 0),
+    0,
+  );
   const cards = [
     { label: 'Organizations', value: String(data.orgs.total), sub: `${data.orgs.active} active · ${data.orgs.suspended} suspended`, icon: Building2 },
     { label: 'User accounts', value: String(data.users.total), sub: `${data.users.active} active · ${data.users.suspended} suspended`, icon: Users },
-    { label: 'Trials', value: String(data.trials.active), sub: `${data.trials.expired} expired`, icon: Sparkles },
-    { label: 'Invoices issued', value: String(data.revenue.invoices), sub: `${money(data.revenue.total)} billed`, icon: Receipt },
+    { label: 'Trials running', value: String(data.trials.active), sub: `${data.trials.expiringSoon} end within 7 days · ${data.trials.expired} expired`, icon: Sparkles },
+    { label: 'MRR estimate', value: money(mrr), sub: `${data.signups.d7} signup(s) this week · ${data.signups.d30} in 30d`, icon: Receipt },
+    { label: 'Billed lifetime', value: money(data.revenue.total), sub: `${data.revenue.invoices} issued invoices`, icon: Receipt },
+    { label: 'Collected', value: money(data.revenue.collected), sub: data.revenue.total > 0 ? `${Math.round((data.revenue.collected / data.revenue.total) * 100)}% of billed` : 'no invoices yet', icon: Receipt },
   ];
 
   return (
@@ -44,7 +55,7 @@ export default function AdminOverviewPage() {
         subtitle="Every client workspace, account and billing state across BFO — in one place."
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {cards.map((c) => (
           <Card key={c.label}>
             <div className="flex items-start justify-between">
@@ -63,14 +74,43 @@ export default function AdminOverviewPage() {
 
       <Card>
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-ink-700">Plans on record</h2>
+          <h2 className="text-sm font-semibold text-ink-700">Plan distribution</h2>
           <span className="text-xs text-ink-400">Entitlements enforced server-side</span>
         </div>
         <div className="mt-3 flex gap-3">
-          {['GO', 'PLUS', 'PRO'].map((plan) => (
-            <div key={plan} className="flex-1 rounded-lg border border-ink-200 p-3 text-center">
-              <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">{plan}</p>
-              <p className="mt-1 text-2xl font-bold text-ink-900">{data.orgs.byPlan[plan] ?? 0}</p>
+          {['GO', 'PLUS', 'PRO'].map((plan) => {
+            const n = data.orgs.byPlan[plan] ?? 0;
+            const pct = data.orgs.total ? Math.round((n / data.orgs.total) * 100) : 0;
+            return (
+              <div key={plan} className="flex-1 rounded-lg border border-ink-200 p-3 text-center">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">{plan}</p>
+                <p className="mt-1 text-2xl font-bold text-ink-900">{n}</p>
+                <p className="text-[11px] text-ink-400">{pct}% of workspaces</p>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink-100">
+                  <div className="h-full rounded-full bg-brand-500" style={{ width: `${pct}%` }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      <Card>
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-ink-700">Trial funnel</h2>
+          <Link href="/admin/billing" className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline">
+            Manage trials <ArrowRight size={14} />
+          </Link>
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {[
+            { label: 'Active trials', n: data.trials.active, tone: 'text-emerald-700 bg-emerald-50' },
+            { label: 'Ending in 7 days', n: data.trials.expiringSoon, tone: 'text-amber-700 bg-amber-50' },
+            { label: 'Expired (convert!)', n: data.trials.expired, tone: 'text-destructive bg-destructive/10' },
+          ].map((f) => (
+            <div key={f.label} className={`rounded-lg p-3 text-center ${f.tone}`}>
+              <p className="text-2xl font-bold">{f.n}</p>
+              <p className="mt-0.5 text-xs font-semibold">{f.label}</p>
             </div>
           ))}
         </div>

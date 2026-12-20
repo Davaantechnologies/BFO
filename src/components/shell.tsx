@@ -115,7 +115,7 @@ export function AppShell({
   memberships,
   activeOrg,
   logoUrl,
-  isSuperadmin = false,
+  hasPlatformAccess = false,
   trialEndsAt = null,
   orgStatus = null,
   children,
@@ -124,7 +124,7 @@ export function AppShell({
   memberships: ShellMembership[];
   activeOrg: ShellMembership | null;
   logoUrl?: string | null;
-  isSuperadmin?: boolean;
+  hasPlatformAccess?: boolean;
   trialEndsAt?: string | null;
   orgStatus?: string | null;
   children: React.ReactNode;
@@ -138,7 +138,7 @@ export function AppShell({
   const role = activeOrg?.role || 'STAFF';
   const multiOrg = memberships.length > 1;
   // Platform area gets its own focused navigation — no merchant modules.
-  const adminMode = isSuperadmin && pathname.startsWith('/admin');
+  const adminMode = hasPlatformAccess && pathname.startsWith('/admin');
 
   async function switchOrg(orgId: string) {
     setOrgOpen(false);
@@ -212,7 +212,7 @@ export function AppShell({
         );
       })}
 
-      {isSuperadmin ? (
+      {hasPlatformAccess ? (
         <div className="mb-3">
           <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-widest text-brand-400">
             Platform

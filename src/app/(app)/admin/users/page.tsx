@@ -13,6 +13,7 @@ type UserRow = {
   type: string;
   status: string;
   is_superadmin: number;
+  platform_role: string | null;
   created_at: string;
   orgs: string | null;
   org_count: number;
@@ -105,6 +106,10 @@ export default function AdminUsersPage() {
                       {u.is_superadmin === 1 ? (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-600">
                           <ShieldCheck size={10} /> ADMIN
+                        </span>
+                      ) : u.platform_role ? (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-violet-700">
+                          {String(u.platform_role)}
                         </span>
                       ) : null}
                     </p>

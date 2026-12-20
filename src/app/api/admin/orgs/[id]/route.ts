@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { json, err, readJson } from '@/lib/api';
-import { guardAdmin } from '@/lib/admin';
+import { guardAdmin, canPlatform } from '@/lib/admin';
 import { normalizePlan } from '@/lib/plans';
 import { writeAudit } from '@/lib/audit';
 
@@ -44,6 +44,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   const auth = g.auth;
 
   if (typeof body.status === 'string') {
+    if (!canPlatform(g.auth, 'write')) return err('Administrator role required to suspend or reactivate', 403);
     const status = body.status.toUpperCase();
     if (!['ACTIVE', 'SUSPENDED'].includes(status)) return err('status must be ACTIVE or SUSPENDED', 422);
     (await db.prepare('UPDATE organizations SET status = ? WHERE id = ?').run(status, id));
@@ -58,6 +59,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     return json({ ok: true, status });
   }
   if (typeof body.plan !== 'undefined') {
+    if (!canPlatform(g.auth, 'billing')) return err('Billing role required to change plans', 403);
     const plan = normalizePlan(body.plan);
     if (!plan) return err('Invalid plan (GO | PLUS | PRO)', 422);
     (await db.prepare('UPDATE organizations SET plan = ? WHERE id = ?').run(plan, id));
@@ -65,6 +67,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     return json({ ok: true, plan });
   }
   if (typeof body.trialDays === 'number') {
+    if (!canPlatform(g.auth, 'billing')) return err('Billing role required to change trials', 403);
     if (body.trialDays < -3650 || body.trialDays > 3650) return err('trialDays out of range', 422);
     const d = new Date();
     d.setDate(d.getDate() + body.trialDays);
@@ -73,6 +76,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     return json({ ok: true, trial_ends_at: d.toISOString() });
   }
   if (body.clearTrial === true) {
+    if (!canPlatform(g.auth, 'billing')) return err('Billing role required to change trials', 403);
     (await db.prepare('UPDATE organizations SET trial_ends_at = NULL WHERE id = ?').run(id));
     return json({ ok: true, trial_ends_at: null });
   }

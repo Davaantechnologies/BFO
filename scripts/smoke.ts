@@ -381,8 +381,19 @@ async function main() {
   // ===== platform admin (superadmin portal) =====
   const adminOverview = await owner.req('GET', '/api/admin/overview');
   t('admin overview (owner is superadmin)', adminOverview.status === 200 && typeof adminOverview.json?.orgs?.total === 'number', String(adminOverview.status));
+  t(
+    'overview analytics fields (signups/collected/trials/MRR inputs)',
+    typeof adminOverview.json?.signups?.d30 === 'number' &&
+      typeof adminOverview.json?.signups?.d7 === 'number' &&
+      typeof adminOverview.json?.revenue?.collected === 'number' &&
+      typeof adminOverview.json?.trials?.expiringSoon === 'number' &&
+      typeof adminOverview.json?.activeByPlan === 'object',
+    JSON.stringify(Object.keys(adminOverview.json || {})).slice(0, 120),
+  );
   const adminOrgs = await owner.req('GET', '/api/admin/orgs');
   t('admin orgs lists workspaces', adminOrgs.status === 200 && (adminOrgs.json?.orgs || []).length > 0, String(adminOrgs.json?.orgs?.length));
+  const billedRow = (adminOrgs.json?.orgs || [])[0] || {};
+  t('org rows carry billed/collected', typeof billedRow.billed === 'number' && typeof billedRow.collected === 'number', `${billedRow.billed}/${billedRow.collected}`);
   const firstOrgId = String(adminOrgs.json?.orgs?.[0]?.id || '');
   const orgDetail = await owner.req('GET', `/api/admin/orgs/${firstOrgId}`);
   t(
@@ -394,6 +405,8 @@ async function main() {
   t('admin users lists accounts', adminUsers.status === 200 && (adminUsers.json?.users || []).length > 0, String(adminUsers.json?.users?.length));
   const adminReLogin = await new Client().req('POST', '/api/auth/login', { email: 'owner@demo.com', password: 'demo123' });
   t('login response flags superadmin', adminReLogin.json?.superadmin === true, String(adminReLogin.json?.superadmin));
+  await page(owner, '/admin/billing', 'Platform · Billing');
+  await page(owner, '/admin/team', 'Platform team');
   const staffAdmin = await staff.req('GET', '/api/admin/overview');
   t('non-superadmin blocked from admin API (403)', staffAdmin.status === 403, String(staffAdmin.status));
 
@@ -465,6 +478,31 @@ async function main() {
   const reloginR = await relogin.req('POST', '/api/auth/login', { email: regEmail, password: 'test1234' });
   t('suspended user cannot log in (403)', reloginR.status === 403, String(reloginR.status));
   await owner.req('PATCH', `/api/admin/users/${freshUser?.id}`, { status: 'ACTIVE' });
+
+  // ===== platform team (internal access tiers) =====
+  const teamList = await owner.req('GET', '/api/admin/platform-team');
+  t(
+    'platform team lists founder as ADMIN',
+    teamList.status === 200 &&
+      teamList.json?.myRole === 'ADMIN' &&
+      (teamList.json?.team || []).some((m: any) => m.email === 'owner@demo.com' && m.role === 'ADMIN'),
+    `${teamList.status} n=${teamList.json?.team?.length}`,
+  );
+  const grantSup = await owner.req('PATCH', '/api/admin/platform-team', { userId: freshUser?.id, role: 'SUPPORT' });
+  t('grant SUPPORT access', grantSup.status === 200 && grantSup.json?.role === 'SUPPORT', String(grantSup.status));
+  const supClient = new Client();
+  const supLogin = await supClient.req('POST', '/api/auth/login', { email: regEmail, password: 'test1234' });
+  t('SUPPORT login flagged for /admin', supLogin.status === 200 && supLogin.json?.superadmin === true, String(supLogin.status));
+  const supRead = await supClient.req('GET', '/api/admin/overview');
+  t('SUPPORT can read platform overview', supRead.status === 200, String(supRead.status));
+  const supWrite = await supClient.req('PATCH', `/api/admin/orgs/${orgId}`, { status: 'SUSPENDED' });
+  t('SUPPORT cannot suspend workspaces (403)', supWrite.status === 403, String(supWrite.status));
+  const revoke = await owner.req('PATCH', '/api/admin/platform-team', { userId: freshUser?.id, role: 'REVOKE' });
+  t('revoke platform access', revoke.status === 200 && revoke.json?.role === null, String(revoke.status));
+  const afterRevoke = await supClient.req('GET', '/api/admin/overview');
+  t('revoked user loses platform access (403)', afterRevoke.status === 403, String(afterRevoke.status));
+  const selfDemote = await owner.req('PATCH', '/api/admin/platform-team', { userId: me.json?.user?.id, role: 'REVOKE' });
+  t('founder cannot demote self (422)', selfDemote.status === 422, String(selfDemote.status));
 
   // ===== landing page (unauthenticated, production-clean) =====
   const anon = new Client();

@@ -4,7 +4,7 @@ import { createSession } from '@/lib/auth';
 import { ensureSeeded } from '@/lib/bootstrap';
 import { json, err, readJson, requireFields, assertSameOrigin } from '@/lib/api';
 import { writeAudit } from '@/lib/audit';
-import { isSuperadmin } from '@/lib/auth';
+import { platformRole } from '@/lib/admin';
 import { isRateLimited, recordAttempt, clearAttempts, clientIp, ipRequestOverLimit } from '@/lib/rate-limit';
 
 export async function POST(req: Request) {
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   }
 
   const user = (await db
-    .prepare('SELECT id, name, email, password_hash, type, status, is_superadmin FROM users WHERE lower(email) = lower(?)')
+    .prepare('SELECT id, name, email, password_hash, type, status, is_superadmin, platform_role FROM users WHERE lower(email) = lower(?)')
     .get(String(body.email).trim())) as
     | { id: string; name: string; email: string; password_hash: string; type: string; status: string }
     | undefined;
@@ -63,7 +63,7 @@ export async function POST(req: Request) {
   return json({
     ok: true,
     // Platform admins land on /admin after login; merchants on /dashboard.
-    superadmin: isSuperadmin({ user }),
+    superadmin: platformRole({ user }) !== null,
     user: { id: user.id, name: user.name, email: user.email, type: user.type },
     org: membership ?? null,
   });
