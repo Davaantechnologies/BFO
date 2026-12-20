@@ -56,7 +56,7 @@ export async function POST(req: Request) {
   const trialDays = Number(body.trialDays ?? 30);
 
   if (name.length < 2) return err('Workspace name must contain at least 2 characters', 422);
-  if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(ownerEmail)) return err('Enter a valid owner email address', 422);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(ownerEmail)) return err('Enter a valid owner email address', 422);
   if (!plan || !['GO', 'PLUS', 'PRO'].includes(requestedPlan)) return err('Plan must be GO, PLUS or PRO', 422);
   if (!Number.isInteger(trialDays) || trialDays < 0 || trialDays > 365) return err('Trial days must be between 0 and 365', 422);
 
@@ -66,7 +66,7 @@ export async function POST(req: Request) {
   if (existingOwner?.status === 'SUSPENDED') return err('The selected owner account is suspended. Reactivate it first.', 422);
 
   const ownerId = existingOwner?.id ?? newId('usr');
-  const ownerName = existingOwner?.name ?? ownerNameInput || ownerEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\\b\\w/g, (c) => c.toUpperCase());
+  const ownerName = existingOwner?.name ?? (ownerNameInput || ownerEmail.split('@')[0]).replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   const temporaryPassword = existingOwner ? null : `bfo-${newToken().slice(0, 12)}`;
   const orgId = newId('org');
   const trialEnds = trialDays > 0 ? new Date(Date.now() + trialDays * 86400000).toISOString() : null;
