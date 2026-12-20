@@ -10,7 +10,7 @@ not executable in this environment. Nothing untested is marked PASS.*
 |---|---|---|
 | TypeScript compilation | **PASS** | `npm run typecheck` → 0 errors |
 | Unit tests | **PASS** | `npm test` → 8/8 (GST + RBAC) |
-| SQLite smoke | **PASS** | **96/96** against production build |
+| Database-engine coverage | **PASS** | SQLite removed pre-launch (ephemeral-host data-loss risk); Postgres-only: smoke **97/97** on PG, CI runs a Postgres 16 service for every gate |
 | PostgreSQL smoke | **PASS** | **96/96** against production build on PG (embedded, `DATABASE_URL`) |
 | Production build | **PASS** | `npm run build` → 93 routes; `npm ci` green |
 | Auth security (rate limit, password policy, sessions, origin) | **PASS** | 429 on brute force, 422 short password, httpOnly/SameSite/Secure, scrypt — all smoke-tested; residual future work: email verification, MFA (documented) |
@@ -21,7 +21,7 @@ not executable in this environment. Nothing untested is marked PASS.*
 | Error disclosure / information leaks | **PASS** | `DbError` generic messages; business messages intentional; no stack traces to clients |
 | Destructive-operations guards | **PASS** | seed/reset refuse Postgres without flag (live-tested), prod seed guard, `dev/reset` 404 in prod |
 | Health check endpoint | **PASS** | `GET /api/health` live-tested + wired into CI health-wait |
-| CI alignment (Node version, smoke job) | **PASS** | CI runs typecheck→unit→build→smoke on Node 22.13.0; `engines`/`.nvmrc` pinned; `npm ci` verified |
+| CI alignment (Node version, smoke job) | **PASS** | CI runs typecheck→unit→migrate→build→smoke on Node 22.13.0 **against a Postgres service**; `engines`/`.nvmrc` pinned; `npm ci` verified |
 | File storage configuration (Cloudinary) | **BLOCKED** | Needs founder's Cloudinary account (unsigned preset + cloud name). Fallback (data-URL) safe for dev, not for production tenants |
 | Backup & recovery | **NOT TESTED** | Strategy documented (DATABASE_OPERATIONS); restore drill passed on embedded PG, but **no scheduled backup exists** against the Supabase project — Free plan has none. Blocks production |
 | Staging deployment | **BLOCKED** | Heroku student credits must be claimed (founder, ~10 min, card on file). Code/runbook ready |

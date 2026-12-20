@@ -6,7 +6,7 @@ import { json, err, readJson, requireFields, assertSameOrigin } from '@/lib/api'
 import { ensureAccounts } from '@/lib/accounting';
 import { isValidGstin, STATE_CODES } from '@/lib/gst';
 import { writeAudit } from '@/lib/audit';
-import { isRateLimited, recordAttempt, clientIp } from '@/lib/rate-limit';
+import { isRateLimited, recordAttempt, clientIp, ipRequestOverLimit } from '@/lib/rate-limit';
 
 function addDays(d: Date, days: number) {
   const x = new Date(d);
@@ -19,6 +19,9 @@ export async function POST(req: Request) {
   if (originError) return originError;
   await ensureSeeded();
   const body = await readJson(req);
+  const volRetry = ipRequestOverLimit(req, 'api', 1000, 60_000);
+  if (volRetry > 0) return err('Too many requests. Please slow down.', 429, { retryAfterSec: volRetry });
+
   const ip = clientIp(req);
   const regKey = `register:${ip}`;
   const retryAfter = isRateLimited(regKey, 20, 60 * 60_000);

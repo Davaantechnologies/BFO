@@ -45,6 +45,22 @@ export function clearAttempts(key: string): void {
   buckets.delete(key);
 }
 
+/**
+ * Per-IP request-volume check for a shared window: returns retryAfterSec > 0
+ * when the IP already exceeded `limit` requests in `windowMs`, otherwise
+ * counts this request and returns 0. Use at the top of hot/expensive routes
+ * (guard, auth, AI) as flood protection — generous limits so legitimate
+ * users never notice; the failure-attempt limits above are the strict ones.
+ */
+export function ipRequestOverLimit(req: Request, keyPrefix: string, limit: number, windowMs: number): number {
+  const ip = clientIp(req);
+  const key = `${keyPrefix}:${ip}`;
+  const retry = isRateLimited(key, limit, windowMs);
+  if (retry > 0) return retry;
+  recordAttempt(key, windowMs);
+  return 0;
+}
+
 /** First X-Forwarded-For entry (set by the hosting router), else 'unknown'. */
 export function clientIp(req: Request): string {
   const xff = req.headers.get('x-forwarded-for');

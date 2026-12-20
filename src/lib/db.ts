@@ -1,23 +1,24 @@
-import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Pool, types as pgTypes, type PoolClient } from 'pg';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /**
- * Data layer with two dialects:
+ * Data layer — PostgreSQL only (Supabase).
  *
- *  - `postgres` — used whenever DATABASE_URL is set (production / Supabase).
- *    The schema is the idempotent `supabase/schema.sql`, ensured once per
- *    process on first use. SQL is translated on the fly: `?` placeholders →
- *    `$n`, plus small shims for SQLite-isms (`datetime('now')`,
- *    GROUP_CONCAT, IFNULL, case-insensitive LIKE → ILIKE, HAVING aliases are
- *    fixed at the call sites).
- *  - `sqlite` — the original local/dev path (DATABASE_PATH), unchanged
- *    semantics: eager schema + additive addCol migrations at boot.
+ * SQLite support was removed before public launch: hosts like Heroku use an
+ * ephemeral filesystem, so a SQLite file would be silently wiped on restart.
+ * The app now requires `DATABASE_URL` in every environment (local development
+ * points at the same Supabase project or any Postgres).
  *
- * The public surface (`db.prepare().get/all/run`, `db.exec`, `tx`) is the
- * SAME for both dialects and fully async — call sites `await` uniformly.
+ * Schema is the idempotent `supabase/schema.sql`, ensured once per process on
+ * first use in development (production runs `npm run db:migrate` instead —
+ * see BFO_DB_AUTO_MIGRATE). SQL is written in the project's historical
+ * SQLite-flavoured style and translated on the fly: `?` placeholders → `$n`,
+ * plus small shims (`datetime('now')`, GROUP_CONCAT, IFNULL, LIKE → ILIKE).
+ *
+ * The public surface (`db.prepare().get/all/run`, `db.exec`, `tx`) is fully
+ * async — call sites `await` uniformly.
  */
 
 // COUNT(*) / SUM(int) arrive as strings over the wire — parse as numbers.
@@ -25,22 +26,6 @@ pgTypes.setTypeParser(20, (v) => parseInt(v, 10));
 pgTypes.setTypeParser(1700, (v) => parseFloat(v));
 
 const pgUrl = process.env.DATABASE_URL?.trim() || '';
-export const dialect: 'postgres' | 'sqlite' = pgUrl ? 'postgres' : 'sqlite';
-
-const isProductionRuntime =
-  process.env.NODE_ENV === 'production' &&
-  process.env.NEXT_PHASE !== 'phase-production-build';
-
-if (dialect === 'sqlite' && isProductionRuntime) {
-  if (!process.env.DATABASE_PATH?.trim()) {
-    throw new Error('DATABASE_PATH must point to a persistent mounted volume in production.');
-  }
-  if (process.env.BFO_ALLOW_SQLITE_PRODUCTION !== 'true') {
-    throw new Error(
-      'SQLite production mode is disabled by default. Set DATABASE_URL for Postgres, or BFO_ALLOW_SQLITE_PRODUCTION=true only for a single-instance deployment with persistent storage.',
-    );
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Shared public types
@@ -79,7 +64,6 @@ export interface Db {
 // ---------------------------------------------------------------------------
 
 type TxHandle = {
-  dialect: 'postgres' | 'sqlite';
   query(sql: string, args: unknown[], kind: 'get' | 'all' | 'run'): Promise<any>;
   exec(sql: string): Promise<void>;
 };
@@ -87,80 +71,7 @@ type TxHandle = {
 const txStore = new AsyncLocalStorage<TxHandle>();
 
 // ---------------------------------------------------------------------------
-// SQLite dialect (local development)
-// ---------------------------------------------------------------------------
-
-const DB_FILE = path.resolve(process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'bfo.sqlite'));
-
-type SqliteRaw = DatabaseSync;
-
-function sqliteInit(): SqliteRaw {
-  fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
-  const raw = new DatabaseSync(DB_FILE);
-  raw.exec('PRAGMA journal_mode = WAL');
-  raw.exec('PRAGMA foreign_keys = ON');
-  raw.exec('PRAGMA busy_timeout = 5000');
-  raw.exec('PRAGMA synchronous = FULL');
-  const schemaPath = path.join(process.cwd(), 'db', 'schema.sql');
-  const schema = fs.readFileSync(schemaPath, 'utf8');
-  raw.exec(schema);
-  sqliteMigrate(raw);
-  return raw;
-}
-
-/** Additive column migrations (idempotent — safe on every boot). */
-function sqliteMigrate(database: SqliteRaw): void {
-  const cols = (table: string): Set<string> => {
-    const rows = database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-    return new Set(rows.map((r) => r.name));
-  };
-  const addCol = (table: string, col: string, ddl: string): void => {
-    if (!cols(table).has(col)) database.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
-  };
-
-  addCol('organizations', 'plan', "plan TEXT NOT NULL DEFAULT 'PLUS'");          // Go | Plus | Pro
-  addCol('products', 'barcode', 'barcode TEXT');                                  // EAN/UPC for POS scanning
-  addCol('invoices', 'payment_mode', 'payment_mode TEXT');                        // cash/upi/card at checkout
-  addCol('purchases', 'supplier_invoice_no', 'supplier_invoice_no TEXT');         // duplicate-invoice detection
-  addCol('organizations', 'logo_url', 'logo_url TEXT');                           // org logo (data URL)
-  addCol('organizations', 'receipt_theme', "receipt_theme TEXT NOT NULL DEFAULT 'classic'"); // invoice design
-  addCol('organizations', 'receipt_config', 'receipt_config TEXT');               // JSON accent/footer/banners
-  addCol('organizations', 'status', "status TEXT NOT NULL DEFAULT 'ACTIVE'");     // ACTIVE | SUSPENDED (superadmin)
-  addCol('organizations', 'trial_ends_at', 'trial_ends_at TEXT');                 // 1-month free trial (NULL = no limit)
-  addCol('organizations', 'onboarded_at', 'onboarded_at TEXT');                   // onboarding wizard completed
-  addCol('organizations', 'industry', 'industry TEXT');                           // onboarding: business type
-  addCol('users', 'is_superadmin', 'is_superadmin INTEGER NOT NULL DEFAULT 0');   // platform admin access
-  addCol('users', 'status', "status TEXT NOT NULL DEFAULT 'ACTIVE'");             // ACTIVE | SUSPENDED (platform)
-
-  // Legacy workspaces predate the onboarding wizard — mark them complete and
-  // keep existing trials unlimited (NULL trial_ends_at = no expiry).
-  database
-    .prepare('UPDATE organizations SET onboarded_at = COALESCE(onboarded_at, created_at) WHERE onboarded_at IS NULL')
-    .run();
-}
-
-function sqliteRawQuery(raw: SqliteRaw, sql: string, args: unknown[], kind: 'get' | 'all' | 'run'): any {
-  const stmt = raw.prepare(sql);
-  if (kind === 'get') return stmt.get(...(args as never[]));
-  if (kind === 'all') return stmt.all(...(args as never[]));
-  const res = stmt.run(...(args as never[]));
-  return { changes: Number(res.changes), lastInsertRowid: Number(res.lastInsertRowid ?? 0) };
-}
-
-// One serial queue for SQLite: mirrors the single-connection semantics of the
-// old synchronous driver and keeps transactions free of interleaving.
-let sqliteQueue: Promise<unknown> = Promise.resolve();
-function sqliteEnqueue<T>(fn: () => T | Promise<T>): Promise<T> {
-  const next = sqliteQueue.then(fn, fn);
-  sqliteQueue = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
-}
-
-// ---------------------------------------------------------------------------
-// Postgres dialect (DATABASE_URL → Supabase / any PG)
+// Postgres connection (Supabase / any PG)
 // ---------------------------------------------------------------------------
 
 function sslFromUrl(url: string): { rejectUnauthorized: boolean } | undefined {
@@ -174,16 +85,26 @@ function sslFromUrl(url: string): { rejectUnauthorized: boolean } | undefined {
   return { rejectUnauthorized: reject };
 }
 
-const pgPool: Pool | null =
-  dialect === 'postgres'
-    ? new Pool({
-        connectionString: pgUrl,
-        max: Number(process.env.PG_POOL_MAX || 5),
-        connectionTimeoutMillis: 15_000,
-        idleTimeoutMillis: 30_000,
-        ssl: sslFromUrl(pgUrl),
-      })
-    : null;
+const pgPool: Pool | null = pgUrl
+  ? new Pool({
+      connectionString: pgUrl,
+      max: Number(process.env.PG_POOL_MAX || 5),
+      connectionTimeoutMillis: 15_000,
+      idleTimeoutMillis: 30_000,
+      ssl: sslFromUrl(pgUrl),
+    })
+  : null;
+
+/** Fail fast with an actionable message when DATABASE_URL is missing. */
+function requirePool(): Pool {
+  if (!pgPool) {
+    throw new Error(
+      'DATABASE_URL is not set — BFO requires Supabase PostgreSQL in every environment. ' +
+        'Copy .env.example to .env.local and set DATABASE_URL (Dashboard → Connect → URI).',
+    );
+  }
+  return pgPool;
+}
 
 let pgSchemaPromise: Promise<void> | null = null;
 
@@ -209,7 +130,7 @@ function ensurePgSchema(): Promise<void> {
       if (!fs.existsSync(file)) return; // schema managed externally
       const sql = fs.readFileSync(file, 'utf8');
       try {
-        await pgPool!.query(sql);
+        await requirePool().query(sql);
       } catch (e) {
         const code = (e as { code?: string }).code;
         // Concurrent cold-starts racing on CREATE IF NOT EXISTS are harmless.
@@ -297,9 +218,8 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
   const outer = txStore.getStore();
   if (outer) return fn(); // nested tx → join the transaction already open on this context
   await ensurePgSchema();
-  const client = await pgPool!.connect();
+  const client = await requirePool().connect();
   const handle: TxHandle = {
-    dialect: 'postgres',
     query: (sql, args, kind) => pgRun(client, sql, args, kind),
     exec: async (sql) => {
       await client.query(sql);
@@ -335,53 +255,6 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
 }
 
 // ---------------------------------------------------------------------------
-// SQLite transaction: holds the serial queue for the whole body
-// ---------------------------------------------------------------------------
-
-let sqliteRaw: SqliteRaw | null = dialect === 'sqlite' ? sqliteInit() : null;
-
-async function sqliteTx<T>(fn: () => Promise<T> | T): Promise<T> {
-  const outer = txStore.getStore();
-  if (outer) return fn(); // nested tx → join the transaction already open on this context
-  const raw = sqliteRaw!;
-  const handle: TxHandle = {
-    dialect: 'sqlite',
-    // Inside the tx every statement runs on the same open connection — never
-    // re-enter the serial queue (that would deadlock behind our own tx item).
-    query: (sql, args, kind) => Promise.resolve(sqliteRawQuery(raw, sql, args, kind)),
-    exec: (sql) => {
-      raw.exec(sql);
-      return Promise.resolve();
-    },
-  };
-  return sqliteEnqueue(() =>
-    txStore.run(handle, async () => {
-      try {
-        raw.exec('BEGIN');
-      } catch (e) {
-        throw dbErr(e);
-      }
-      try {
-        const result = await fn();
-        try {
-          raw.exec('COMMIT');
-        } catch (e) {
-          throw dbErr(e);
-        }
-        return result;
-      } catch (e) {
-        try {
-          raw.exec('ROLLBACK');
-        } catch {
-          /* already rolled back */
-        }
-        throw e;
-      }
-    }),
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Unified execution
 // ---------------------------------------------------------------------------
 
@@ -389,11 +262,8 @@ async function execute(sql: string, args: unknown[], kind: 'get' | 'all' | 'run'
   try {
     const inTx = txStore.getStore();
     if (inTx) return await inTx.query(sql, args, kind);
-    if (dialect === 'postgres') {
-      await ensurePgSchema();
-      return await pgRun(pgPool!, sql, args, kind);
-    }
-    return await sqliteEnqueue(() => sqliteRawQuery(sqliteRaw!, sql, args, kind));
+    await ensurePgSchema();
+    return await pgRun(requirePool(), sql, args, kind);
   } catch (e) {
     throw dbErr(e);
   }
@@ -403,14 +273,8 @@ async function execSql(sql: string): Promise<void> {
   try {
     const inTx = txStore.getStore();
     if (inTx) return await inTx.exec(sql);
-    if (dialect === 'postgres') {
-      await ensurePgSchema();
-      await pgPool!.query(sql);
-      return;
-    }
-    await sqliteEnqueue(() => {
-      sqliteRaw!.exec(sql);
-    });
+    await ensurePgSchema();
+    await requirePool().query(sql);
   } catch (e) {
     throw dbErr(e);
   }
@@ -429,5 +293,6 @@ export const db: Db = {
 
 /** Run several statements atomically (auto-rollback on throw). */
 export async function tx<T>(fn: () => Promise<T> | T): Promise<T> {
-  return dialect === 'postgres' ? pgTx(fn) : sqliteTx(fn);
+  requirePool(); // fail fast before entering a transaction
+  return pgTx(fn);
 }

@@ -3,13 +3,20 @@
 *Executed 2026-12-19 on commit `7ac7177` + production-readiness changes.
 Everything below was actually run; anything not run says so explicitly.*
 
+> **Addendum (Postgres-only refactor, same day):** SQLite was removed as a
+> database engine (code, schema, CI, docs). All gates re-run on PostgreSQL:
+> typecheck 0 · unit 8/8 · **smoke 97/97** (adds a security-header check) ·
+> build green · CI `verify`+`smoke` green against a Postgres 16 service.
+> The historical SQLite rows below are kept as a record of what was executed
+> before the engine was removed.
+
 ## Automated gates (executed)
 
 | Gate | Command / method | Result |
 |---|---|---|
 | TypeScript | `npm run typecheck` | **PASS** — 0 errors |
 | Unit tests | `npm test` (gst + rbac) | **PASS** — 8/8 |
-| SQLite smoke | boot production build → seed → `npm run smoke` | **PASS** — **96/96** |
+| SQLite smoke *(historical — engine since removed)* | boot production build → seed → `npm run smoke` | **PASS** — **96/96** |
 | PostgreSQL smoke | embedded PG 17/19 → seed → server on `DATABASE_URL` → `SMOKE_BASE=… smoke` | **PASS** — **96/96** |
 | Production build | `npm run build` | **PASS** — 93 routes |
 | Install fidelity | `npm ci` (exact CI path) | **PASS** |

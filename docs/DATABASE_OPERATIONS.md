@@ -1,21 +1,22 @@
 # BFO — Database Operations
 
-*Verified2026-12-19. Dialects: PostgreSQL (production) · SQLite (development).*
+*Verified 2026-12-19 (updated: PostgreSQL-only after the pre-launch SQLite
+removal — SQLite was dropped because ephemeral hosts wipe files on restart).*
 
-## Engines & connectivity
+## Engine & connectivity (PostgreSQL only)
 
-| | PostgreSQL (production) | SQLite (development) |
-|---|---|---|
-| Selected by | `DATABASE_URL` set | `DATABASE_URL` empty |
-| Access | `pg` pool, `PG_POOL_MAX` (default 5), `connectionTimeoutMillis` 15s, `sslmode` honoured | Single serial queue on one `DatabaseSync` handle (WAL, FK on, busy_timeout 5s) |
-| Schema | `supabase/schema.sql` — applied by `npm run db:migrate` (prod) or at boot (dev only) | `db/schema.sql` + idempotent `addCol` migrations at boot |
-| Transactions | `tx(fn)` — `AsyncLocalStorage` pins the tx connection; nested `tx` joins the open tx; rollback on throw | Same API — tx holds the serial queue for the body |
-| Money | `NUMERIC` (exact; `REAL`/float4 caused a ₹4 drift at ~₹13M and was migrated — `money_columns_real_to_numeric`) | `REAL` (float64, sufficient at dev scale) |
-| SQL dialect | `toPostgres()` translates `?`→`$n`, `datetime('now')`, `datetime(col)`, `GROUP_CONCAT`, `IFNULL`, `LIKE`→`ILIKE`, `rowid`→`ctid` | native |
+| | PostgreSQL (Supabase — every environment) |
+|---|---|
+| Selected by | `DATABASE_URL` **required** — missing → clear startup/query error |
+| Access | `pg` pool, `PG_POOL_MAX` (default 5), `connectionTimeoutMillis` 15s, `sslmode` honoured |
+| Schema | `supabase/schema.sql` — applied by `npm run db:migrate` (prod/CI) or automatically at boot in development |
+| Transactions | `tx(fn)` — `AsyncLocalStorage` pins the tx connection; nested `tx` joins the open tx; rollback on throw |
+| Money | `NUMERIC` (exact; `REAL`/float4 caused a ₹4 drift at ~₹13M and was migrated — `money_columns_real_to_numeric`) |
+| SQL style | Queries are written in the project's historical SQLite-flavoured style and translated by `toPostgres()`: `?`→`$n`, `datetime('now')`, `datetime(col)`, `GROUP_CONCAT`, `IFNULL`, `LIKE`→`ILIKE`, `rowid`→`ctid` |
 
-Production SQLite is guarded: in `NODE_ENV=production` it requires
-`DATABASE_PATH` **and** `BFO_ALLOW_SQLITE_PRODUCTION=true` (single instance +
-persistent volume only). A normal deploy uses Postgres.
+There is no SQLite path: `db/` schema, `DATABASE_PATH`, and
+`BFO_ALLOW_SQLITE_PRODUCTION` were all removed. CI runs every gate against a
+Postgres 16 service container.
 
 ## Migration process (production)
 

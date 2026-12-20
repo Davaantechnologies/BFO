@@ -83,6 +83,16 @@ async function main() {
   const healthJson = (await healthRes.json().catch(() => ({}))) as { status?: string };
   t('health endpoint reports ok', healthRes.status === 200 && healthJson.status === 'ok', String(healthRes.status));
 
+  // ===== security headers =====
+  const hdrRes = await fetch(`${BASE}/login`);
+  t(
+    'security headers present',
+    hdrRes.headers.get('x-content-type-options') === 'nosniff' &&
+      hdrRes.headers.get('x-frame-options') === 'DENY' &&
+      !!hdrRes.headers.get('referrer-policy'),
+    `nosniff=${hdrRes.headers.get('x-content-type-options')} frame=${hdrRes.headers.get('x-frame-options')}`,
+  );
+
   // ===== auth =====
   const owner = await login('owner@demo.com');
   t('login owner', true);

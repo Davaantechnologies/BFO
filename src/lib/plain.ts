@@ -1,6 +1,6 @@
 /**
- * node:sqlite rows have a null prototype, which React's server→client
- * serialization rejects. Convert to plain JSON-safe objects at the boundary.
+ * Deep-clone to plain JSON-safe objects at the server→client boundary
+ * (guards against driver objects React's serialization rejects).
  */
 export function plain<T>(value: T): T {
   if (value === null || value === undefined) return value;

@@ -4,7 +4,7 @@ import { createSession } from '@/lib/auth';
 import { ensureSeeded } from '@/lib/bootstrap';
 import { json, err, readJson, requireFields, assertSameOrigin } from '@/lib/api';
 import { writeAudit } from '@/lib/audit';
-import { isRateLimited, recordAttempt, clearAttempts, clientIp } from '@/lib/rate-limit';
+import { isRateLimited, recordAttempt, clearAttempts, clientIp, ipRequestOverLimit } from '@/lib/rate-limit';
 
 export async function POST(req: Request) {
   const originError = assertSameOrigin(req);
@@ -13,6 +13,10 @@ export async function POST(req: Request) {
   const body = await readJson(req);
   const missing = requireFields(body, ['email', 'password']);
   if (missing) return err(`Missing field: ${missing}`, 422);
+
+  // Flood protection: total request volume per IP (failure limits are below).
+  const volRetry = ipRequestOverLimit(req, 'api', 1000, 60_000);
+  if (volRetry > 0) return err('Too many requests. Please slow down.', 429, { retryAfterSec: volRetry });
 
   // Brute-force protection: failures are counted per (IP, email) and per IP.
   const ip = clientIp(req);

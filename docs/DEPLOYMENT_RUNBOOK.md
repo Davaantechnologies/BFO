@@ -36,7 +36,8 @@ CLOUDINARY_UPLOAD_PRESET=…
 # NEVER set: BFO_ENABLE_DEMO_SEED=true, BFO_ALLOW_DESTRUCTIVE_SEED=true
 ```
 
-Local development keeps using SQLite (no `DATABASE_URL`) — unchanged.
+Local development uses the same Postgres path: put a `DATABASE_URL` in
+`.env.local` (Supabase Dashboard → Connect). There is no SQLite fallback.
 
 ## 2. Database migration (each release that changes schema)
 
