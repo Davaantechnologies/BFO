@@ -1,3 +1,19 @@
+-- Standalone PostgreSQL test compatibility. On Supabase these managed Auth
+-- objects already exist and are left untouched.
+DO $$ BEGIN
+  IF to_regnamespace('auth') IS NULL THEN CREATE SCHEMA auth; END IF;
+  IF to_regclass('auth.users') IS NULL THEN
+    CREATE TABLE auth.users (id uuid PRIMARY KEY, email text, email_confirmed_at timestamptz);
+  END IF;
+  IF to_regprocedure('auth.uid()') IS NULL THEN
+    EXECUTE $create$
+      CREATE FUNCTION auth.uid() RETURNS uuid
+      LANGUAGE sql STABLE
+      AS 'SELECT NULLIF(current_setting(''request.jwt.claim.sub'', true), '''')::uuid'
+    $create$;
+  END IF;
+END $$;
+
 
 -- Ensure all BFO public application tables use RLS before policy creation.
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
