@@ -17,3 +17,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 *.db
+
+# local embedded-Postgres fixture (readiness drills / preview)
+.tmp-pgdata/

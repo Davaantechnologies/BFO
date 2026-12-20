@@ -26,7 +26,7 @@
         GitHub ── source + CI ──►    │ optional — data-URL    │
         (Actions: typecheck,        │ fallback until configured│
          unit tests, build,         └────────────────────────┘
-         smoke on SQLite)
+         smoke on Postgres)
 ```
 
 **Key distinction:** Supabase hosts the *database only*. It is not the application
@@ -38,7 +38,7 @@ itself has **no permanent hosting yet** (see `docs/DEPLOYMENT_ARCHITECTURE.md`).
 | Component | Responsibility |
 |---|---|
 | Next.js monolith | Frontend (merchant portal, admin portal) + all backend API routes (`src/app/api/*`) |
-| `src/lib/db.ts` | Dual-dialect data layer: `DATABASE_URL` set → Postgres (`pg` pool); empty → SQLite (dev default). Async surface, transactions via `AsyncLocalStorage`, `toPostgres()` SQL translation |
+| `src/lib/db.ts` | Postgres-only data layer (`pg` pool, `DATABASE_URL` required everywhere). Async surface, transactions via `AsyncLocalStorage`, `toPostgres()` SQL translation |
 | Supabase PostgreSQL | System of record for all business/financial data (26 tables, `NUMERIC` money columns) |
 | Custom auth (`src/lib/auth.ts`) | Session-cookie auth (scrypt password hashes, 32-byte tokens, HTTP-only cookies) — **not** Supabase Auth |
 | RBAC (`src/lib/rbac.ts`) | OWNER / MANAGER / STAFF / ACCOUNTANT permissions + superadmin Platform portal |
@@ -65,13 +65,11 @@ enforced server-side and covered by smoke checks (two synthetic organisations).
 
 | Variable | Purpose | Required |
 |---|---|---|
-| `DATABASE_URL` | Postgres connection string (sets dialect) | Production: yes |
-| `DATABASE_PATH` | SQLite file path (dev default) | Dev: yes (`.env.local`) |
+| `DATABASE_URL` | Postgres connection string — **required in every environment** | yes |
 | `PG_POOL_MAX` | Pool size (default 5) | no |
 | `PG_SSL_REJECT_UNAUTHORIZED` | Custom CA setups only | no |
 | `BFO_DB_AUTO_MIGRATE` | Schema at boot: default ON in dev, **OFF in production** | prod: no (run `npm run db:migrate`) |
 | `BFO_ALLOW_DESTRUCTIVE_SEED` | Must be `true` for `seed --force`/`reset` against Postgres | guard |
-| `BFO_ALLOW_SQLITE_PRODUCTION` | Must be `true` to run production on SQLite (single-instance + volume) | SQLite prod only |
 | `BFO_ENABLE_DEMO_SEED` | Auto-seed demo data in production (never for real deployments) | no |
 | `BFO_SUPERADMIN_EMAILS` | Env fallback superadmin list (comma-separated) | optional |
 | `NEXT_PUBLIC_SUPABASE_URL` / `_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | Reserved; **unused by current code** (direct pg only) | no |
@@ -87,8 +85,8 @@ committed template. A repository secret scan found no committed credentials.
 
 - Node.js **22.x** (pinned: `.nvmrc` = `22.13.0`, `engines.node = 22.x`, CI = 22.13.0).
 - `npm ci && npm run build && npm start` — no Docker required.
-- Ephemeral filesystem is acceptable **only if** `DATABASE_URL` points at
-  Supabase (never SQLite on ephemeral storage).
+- Ephemeral filesystem is acceptable **because** all state lives in Supabase
+  Postgres — the app keeps no local database files (SQLite was removed).
 - Outbound HTTPS to: Supabase (`db.*.supabase.co:5432/65432`), OpenRouter,
   Cloudinary, OCR endpoint.
 - Health check: `GET /api/health` (no auth, no secrets, no DB access).

@@ -2,6 +2,7 @@ import { guard, json, err, readJson } from '@/lib/api';
 import { aiChat, aiEnabled, aiModel, extractJson, buildBooksDigest } from '@/lib/ai';
 import { generateInsights, type Insight, type Severity } from '@/lib/insights';
 import { writeAudit } from '@/lib/audit';
+import { ipRequestOverLimit } from '@/lib/rate-limit';
 
 export const runtime = 'nodejs';
 
@@ -34,6 +35,9 @@ function normalizeInsight(x: unknown, i: number): Insight | null {
 export async function POST(req: Request) {
   const ctx = await guard(req, 'insights:view');
   if (ctx instanceof Response) return ctx;
+  // Strict per-IP cap on paid AI calls (30/min).
+  const aiRetry = ipRequestOverLimit(req, 'ai', 30, 60_000);
+  if (aiRetry > 0) return err('Too many AI requests — wait a minute and try again.', 429, { retryAfterSec: aiRetry });
   if (!aiEnabled()) {
     return err('AI is not configured — set OPENROUTER_API_KEY in .env.local and restart the server.', 400, {
       code: 'AI_DISABLED',

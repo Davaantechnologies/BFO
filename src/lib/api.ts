@@ -1,3 +1,4 @@
+import { ipRequestOverLimit } from '@/lib/rate-limit';
 import { db } from './db';
 import { getAuth, resolveOrgId, roleFor, isSuperadmin, type AuthContext } from './auth';
 import { can, type Action, type Role } from './rbac';
@@ -67,6 +68,11 @@ export async function guard(
   req: Request,
   action?: Action,
 ): Promise<ReqCtx | Response> {
+  // Per-IP flood protection (generous — strict limits live on auth/AI routes).
+  const volRetry = ipRequestOverLimit(req, 'api', 1000, 60_000);
+  if (volRetry > 0) {
+    return err('Too many requests. Please slow down.', 429, { retryAfterSec: volRetry });
+  }
   const originError = assertSameOrigin(req);
   if (originError) return originError;
   const auth = await getAuth();

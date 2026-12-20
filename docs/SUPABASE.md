@@ -1,7 +1,9 @@
 # Supabase — provisioning status & cutover
 
 **Status (2026-12-18): CUTOVER COMPLETE.** The app runs on either dialect:
-`DATABASE_URL` set → Postgres (Supabase); empty → SQLite (local/dev default).
+PostgreSQL only — `DATABASE_URL` is required in every environment (local dev
+points at the same Supabase project or any Postgres; SQLite was removed before
+public launch).
 Both paths are covered by the full smoke suite (87/87 each).
 
 ## What exists
@@ -21,8 +23,8 @@ column added by `src/lib/db.ts` `addCol()` migrations (`plan`, `barcode`,
 `payment_mode`, `supplier_invoice_no`, `logo_url`, `receipt_theme`,
 `receipt_config`, org `status`, `trial_ends_at`, `onboarded_at`, `industry`,
 `users.is_superadmin`, `users.status`), so a fresh Supabase database matches
-the app's live SQLite schema exactly. Timestamps use
-`to_char(now() AT TIME ZONE 'UTC', …)` to keep SQLite's text format.
+the app's schema exactly (single dialect since the SQLite removal).
+Timestamps use `to_char(now() AT TIME ZONE 'UTC', …)` as UTC text.
 
 ## Cutover implementation (done)
 
@@ -37,7 +39,7 @@ the app's live SQLite schema exactly. Timestamps use
   (idempotent, race-safe). It is the canonical schema for fresh databases.
 - **Transactions**: `tx(fn)` binds an `AsyncLocalStorage` handle so every
   inner query runs on the transaction's own connection/queue; nested `tx`
-  calls join the open transaction. (The SQLite path previously deadlocked
+  calls join the open transaction. (Historical note: the removed SQLite path previously deadlocked
   without this binding — fixed and regression-tested.)
 - **Money columns are `NUMERIC`** (exact): the original `REAL` (float4)
   columns lost precision on large sums (seed balance check drifted by ₹4 at
@@ -48,7 +50,8 @@ the app's live SQLite schema exactly. Timestamps use
   (books-balanced check included). On an empty database the first request
   auto-seeds via `ensureSeeded()` (instrumentation + auth flows).
 - **Validation**: typecheck 0 errors, production build green, smoke 87/87
-  against a Postgres server (embedded PG 17) and 87/87 against SQLite.
+  against a real Postgres server (embedded PG) — 97/97 as of the Postgres-only
+refactor (earlier: 96/96 Postgres, 96/96 SQLite before SQLite removal).
 
 ## What still needs to happen (before go-live)
 
