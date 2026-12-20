@@ -63,7 +63,7 @@ export default function AdminOverviewPage() {
   if (!data) return null;
 
   const cards = [
-    { label: 'Active users · 30d', value: data.users.active30d.toLocaleString('en-IN'), sub: `${data.users.new30d} new account(s) in 30 days`, icon: <Users size={17} />, tone: 'brand' as const },
+    { label: 'Active accounts', value: data.users.active.toLocaleString('en-IN'), sub: `${data.users.active30d} with valid sessions · ${data.users.new30d} new in 30d`, icon: <Users size={17} />, tone: 'brand' as const },
     { label: 'Active workspaces', value: data.orgs.active.toLocaleString('en-IN'), sub: `${data.orgs.suspended} suspended · ${data.orgs.total} total tenants`, icon: <Building2 size={17} />, tone: 'green' as const },
     { label: 'Monthly billed sales', value: money(data.revenue.monthBilled), sub: 'Tenant invoices issued this month', icon: <Wallet size={17} />, tone: 'default' as const },
     { label: 'Year-to-date billed sales', value: money(data.revenue.yearBilled), sub: 'Tenant invoices issued this year', icon: <CircleDollarSign size={17} />, tone: 'default' as const },

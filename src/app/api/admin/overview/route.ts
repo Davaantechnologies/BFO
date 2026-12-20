@@ -29,7 +29,7 @@ export async function GET(req: Request) {
     db.prepare(`SELECT COALESCE(SUM(total), 0) AS n FROM invoices WHERE ${issued} AND issue_date >= ? AND issue_date < ?`).get(yearStart, nextYear) as Promise<{ n: number }>,
     db.prepare(`SELECT COALESCE(SUM(amount_paid), 0) AS n FROM invoices WHERE status != 'CANCELLED' AND issue_date >= ? AND issue_date < ?`).get(monthStart, nextMonth) as Promise<{ n: number }>,
     db.prepare(`SELECT COALESCE(SUM(amount_paid), 0) AS n FROM invoices WHERE status != 'CANCELLED' AND issue_date >= ? AND issue_date < ?`).get(yearStart, nextYear) as Promise<{ n: number }>,
-    db.prepare(`SELECT COUNT(DISTINCT s.user_id) AS n FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.status = 'ACTIVE' AND s.created_at >= ?`).get(since30) as Promise<{ n: number }>,
+    db.prepare(`SELECT COUNT(DISTINCT s.user_id) AS n FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.status = 'ACTIVE' AND datetime(s.created_at) >= datetime(?) AND datetime(s.expires_at) > datetime('now')`).get(since30) as Promise<{ n: number }>,
     db.prepare(`SELECT COUNT(*) AS n FROM organizations WHERE created_at >= ?`).get(day(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7))) as Promise<{ n: number }>,
     db.prepare(`SELECT COUNT(*) AS n FROM organizations WHERE created_at >= ?`).get(since30) as Promise<{ n: number }>,
     db.prepare(`SELECT COUNT(*) AS n FROM users WHERE created_at >= ?`).get(since30) as Promise<{ n: number }>,
@@ -39,7 +39,7 @@ export async function GET(req: Request) {
     db.prepare(`SELECT COUNT(*) AS n FROM organizations WHERE trial_ends_at IS NOT NULL AND datetime(trial_ends_at) >= datetime('now') AND datetime(trial_ends_at) <= datetime(?)`).get(new Date(now.getTime() + 7 * 86400000).toISOString()) as Promise<{ n: number }>,
     db.prepare(`SELECT id, name, email, plan, status, trial_ends_at, created_at FROM organizations ORDER BY created_at DESC LIMIT 8`).all() as Promise<Array<Record<string, unknown>>>,
     db.prepare(`SELECT SUBSTRING(issue_date, 1, 7) AS period, COALESCE(SUM(total), 0) AS billed, COALESCE(SUM(amount_paid), 0) AS collected, COUNT(*) AS invoices FROM invoices WHERE ${issued} AND issue_date >= ? AND issue_date < ? GROUP BY SUBSTRING(issue_date, 1, 7) ORDER BY period`).all(trendStart, nextMonth) as Promise<Array<{ period: string; billed: number; collected: number; invoices: number }>>,
-    db.prepare(`SELECT o.id, o.name, o.plan, o.status, COUNT(i.id) AS invoices, COALESCE(SUM(i.total), 0) AS billed FROM organizations o LEFT JOIN invoices i ON i.org_id = o.id AND i.${'status'} IN ('SENT','PARTIAL','PAID') AND i.issue_date >= ? AND i.issue_date < ? GROUP BY o.id, o.name, o.plan, o.status ORDER BY billed DESC, o.created_at DESC LIMIT 5`).all(monthStart, nextMonth) as Promise<Array<Record<string, unknown>>>,
+    db.prepare(`SELECT o.id, o.name, o.plan, o.status, COUNT(i.id) AS invoices, COALESCE(SUM(i.total), 0) AS billed, MAX(o.created_at) AS latest_created_at FROM organizations o LEFT JOIN invoices i ON i.org_id = o.id AND i.status IN ('SENT','PARTIAL','PAID') AND i.issue_date >= ? AND i.issue_date < ? GROUP BY o.id, o.name, o.plan, o.status ORDER BY billed DESC, latest_created_at DESC LIMIT 5`).all(monthStart, nextMonth) as Promise<Array<Record<string, unknown>>>,
     db.prepare(`SELECT a.action, a.entity, a.user_name, a.created_at, o.id AS org_id, o.name AS org_name FROM audit_logs a LEFT JOIN organizations o ON o.id = a.org_id ORDER BY a.created_at DESC LIMIT 10`).all() as Promise<Array<Record<string, unknown>>>,
   ]);
 

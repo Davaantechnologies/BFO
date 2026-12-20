@@ -410,6 +410,49 @@ async function main() {
   const staffAdmin = await staff.req('GET', '/api/admin/overview');
   t('non-superadmin blocked from admin API (403)', staffAdmin.status === 403, String(staffAdmin.status));
 
+  // ===== admin tenant provisioning + membership lifecycle =====
+  t(
+    'overview includes revenue periods and 12-month trend',
+    typeof adminOverview.json?.revenue?.monthBilled === 'number' &&
+      typeof adminOverview.json?.revenue?.yearBilled === 'number' &&
+      Array.isArray(adminOverview.json?.monthlyTrend) &&
+      adminOverview.json.monthlyTrend.length === 12,
+    JSON.stringify(adminOverview.json?.revenue || {}).slice(0, 120),
+  );
+  const createdTenant = await owner.req('POST', '/api/admin/orgs', {
+    name: `Admin Provisioned ${uniq()}`, ownerEmail: 'owner@demo.com', plan: 'PLUS', trialDays: 30,
+  });
+  t('platform admin creates a tenant', createdTenant.status === 201 && !!createdTenant.json?.orgId, `${createdTenant.status} ${createdTenant.text.slice(0, 120)}`);
+  const tenantId = String(createdTenant.json?.orgId || '');
+  const createdMember = await owner.req('POST', `/api/admin/orgs/${tenantId}`, {
+    email: `${uniq()}@example.com`, name: 'Admin Provisioned Member', role: 'STAFF',
+  });
+  t(
+    'platform admin creates user and adds tenant membership',
+    createdMember.status === 201 && createdMember.json?.accountCreated === true &&
+      typeof createdMember.json?.temporaryPassword === 'string' && createdMember.json.temporaryPassword.length >= 8,
+    `${createdMember.status} ${createdMember.text.slice(0, 120)}`,
+  );
+  const memberId = String(createdMember.json?.user?.id || '');
+  const memberRole = await owner.req('PATCH', `/api/admin/orgs/${tenantId}`, {
+    memberAction: 'role', userId: memberId, role: 'MANAGER',
+  });
+  t('platform admin changes tenant member role', memberRole.status === 200 && memberRole.json?.role === 'MANAGER', String(memberRole.status));
+  const tenantDetailAfterRole = await owner.req('GET', `/api/admin/orgs/${tenantId}`);
+  const changedMember = (tenantDetailAfterRole.json?.members || []).find((m: any) => m.id === memberId);
+  t('tenant detail reflects updated member role', changedMember?.role === 'MANAGER' && changedMember?.status === 'ACTIVE');
+  const removeMember = await owner.req('PATCH', `/api/admin/orgs/${tenantId}`, {
+    memberAction: 'remove', userId: memberId,
+  });
+  t('platform admin revokes tenant membership without deleting account', removeMember.status === 200);
+  const tenantDetailAfterRemove = await owner.req('GET', `/api/admin/orgs/${tenantId}`);
+  const revokedMember = (tenantDetailAfterRemove.json?.members || []).find((m: any) => m.id === memberId);
+  t('revoked member remains in audit-friendly history', revokedMember?.status === 'REVOKED');
+  const staffTenantAdd = await staff.req('POST', `/api/admin/orgs/${tenantId}`, {
+    email: 'x@example.com', role: 'STAFF',
+  });
+  t('non-platform user cannot add tenant members', staffTenantAdd.status === 403, String(staffTenantAdd.status));
+
   // ===== signup →1-month trial → onboarding → suspend lifecycle =====
   const shortPw = await new Client().req('POST', '/api/auth/register', {
     name: 'Short PW',
