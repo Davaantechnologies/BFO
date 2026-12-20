@@ -2,7 +2,8 @@ import { db, tx } from '@/lib/db';
 import { json, err, readJson } from '@/lib/api';
 import { guardAdmin, canPlatform } from '@/lib/admin';
 import { normalizePlan } from '@/lib/plans';
-import { newId } from '@/lib/crypto';
+import { newId, newToken, hashPassword } from '@/lib/crypto';
+import { checkStaffSeat } from '@/lib/plans';
 import { writeAudit } from '@/lib/audit';
 
 const MEMBER_ROLES = ['OWNER', 'MANAGER', 'STAFF', 'ACCOUNTANT'];
@@ -47,27 +48,39 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   const body = await readJson(req);
   const email = String(body.email || '').trim().toLowerCase();
+  let name = String(body.name || '').trim().slice(0, 80);
   const role = String(body.role || 'STAFF').toUpperCase();
   if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) return err('Enter a valid account email address', 422);
   if (!MEMBER_ROLES.includes(role)) return err('Role must be OWNER, MANAGER, STAFF or ACCOUNTANT', 422);
+  if (!name) name = email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\\b\\w/g, (c) => c.toUpperCase());
 
-  const user = await db.prepare(`SELECT id, name, email, status FROM users WHERE lower(email) = ?`).get(email) as
+  const existingUser = await db.prepare(`SELECT id, name, email, status FROM users WHERE lower(email) = ?`).get(email) as
     | { id: string; name: string; email: string; status: string }
     | undefined;
-  if (!user) return err('No account exists for that email. The person must register with BFO first.', 404);
-  if (user.status !== 'ACTIVE') return err('This account is suspended. Reactivate it before adding it to a tenant.', 422);
+  if (existingUser?.status === 'SUSPENDED') return err('This account is suspended. Reactivate it before adding it to a tenant.', 422);
 
+  const seatError = await checkStaffSeat(id);
+  if (seatError) return err(seatError, 402, { code: 'PLAN_LIMIT' });
+
+  const userId = existingUser?.id ?? newId('usr');
+  const memberName = existingUser?.name ?? name;
+  const temporaryPassword = existingUser ? null : `bfo-${newToken().slice(0, 12)}`;
   try {
     await tx(async () => {
-      const existing = await db.prepare(`SELECT id, status FROM memberships WHERE org_id = ? AND user_id = ?`).get(id, user.id) as
-        | { id: string; status: string }
-        | undefined;
-      if (existing?.status === 'ACTIVE') throw new Error('This user is already an active member of the workspace');
-      if (existing) {
-        await db.prepare(`UPDATE memberships SET role = ?, status = 'ACTIVE' WHERE id = ?`).run(role, existing.id);
+      if (!existingUser) {
+        await db.prepare(
+          `INSERT INTO users (id, name, email, password_hash, type) VALUES (?, ?, ?, ?, ?)`,
+        ).run(userId, memberName, email, hashPassword(temporaryPassword!), role === 'ACCOUNTANT' ? 'PROFESSIONAL' : 'BUSINESS');
+      }
+      const existingMembership = await db.prepare(
+        `SELECT id, status FROM memberships WHERE org_id = ? AND user_id = ?`,
+      ).get(id, userId) as { id: string; status: string } | undefined;
+      if (existingMembership?.status === 'ACTIVE') throw new Error('This user is already an active member of the workspace');
+      if (existingMembership) {
+        await db.prepare(`UPDATE memberships SET role = ?, status = 'ACTIVE' WHERE id = ?`).run(role, existingMembership.id);
       } else {
         await db.prepare(`INSERT INTO memberships (id, user_id, org_id, role, status) VALUES (?, ?, ?, ?, 'ACTIVE')`)
-          .run(newId('mem'), user.id, id, role);
+          .run(newId('mem'), userId, id, role);
       }
     });
   } catch (e) {
@@ -76,10 +89,17 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   await writeAudit({
     orgId: id, userId: g.auth.user.id, userName: g.auth.user.name,
-    action: 'TENANT_MEMBER_ADDED', entity: 'user', entityId: user.id,
-    details: { member: user.email, role },
+    action: existingUser ? 'TENANT_MEMBER_ADDED' : 'TENANT_ACCOUNT_CREATED',
+    entity: 'user', entityId: userId,
+    details: { member: email, role, accountCreated: !existingUser },
   });
-  return json({ ok: true, user: { id: user.id, name: user.name, email: user.email }, role }, 201);
+  return json({
+    ok: true,
+    user: { id: userId, name: memberName, email },
+    role,
+    accountCreated: !existingUser,
+    temporaryPassword,
+  }, 201);
 }
 
 /** PATCH /api/admin/orgs/:id — workspace lifecycle, plan, trial and member access. */

@@ -6,7 +6,7 @@ import { useParams } from 'next/navigation';
 import { PageHeader, Card, Badge, Field, Spinner, ErrorNote } from '@/components/ui';
 import { useToast } from '@/components/toast';
 import {
-  Activity, ArrowLeft, CalendarPlus, PauseCircle, PlayCircle, Plus, ShieldCheck, Trash2,
+  Activity, ArrowLeft, CalendarPlus, Copy, PauseCircle, PlayCircle, Plus, ShieldCheck, Trash2,
   Users, ReceiptText,
 } from 'lucide-react';
 
@@ -31,7 +31,9 @@ export default function AdminOrgDetailPage() {
   const [trialDays, setTrialDays] = useState('30');
   const [plan, setPlan] = useState('');
   const [memberEmail, setMemberEmail] = useState('');
+  const [memberName, setMemberName] = useState('');
   const [memberRole, setMemberRole] = useState('STAFF');
+  const [inviteCredential, setInviteCredential] = useState<{ email: string; password: string } | null>(null);
 
   const load = useCallback(async () => {
     setError('');
@@ -71,11 +73,37 @@ export default function AdminOrgDetailPage() {
   async function addMember(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!memberEmail.trim()) return;
-    await run('Member added to workspace', async () => {
-      await request(`/api/admin/orgs/${id}`, 'POST', { email: memberEmail.trim(), role: memberRole });
+    setBusy(true);
+    try {
+      const result = await request(`/api/admin/orgs/${id}`, 'POST', {
+        email: memberEmail.trim(), name: memberName.trim(), role: memberRole,
+      });
+      if (result.temporaryPassword) {
+        setInviteCredential({ email: memberEmail.trim(), password: result.temporaryPassword });
+        toast('success', 'New BFO account created and added to this workspace');
+      } else {
+        setInviteCredential(null);
+        toast('success', 'Existing BFO account added to this workspace');
+      }
       setMemberEmail('');
+      setMemberName('');
       setMemberRole('STAFF');
-    });
+      await load();
+    } catch (e) {
+      toast('error', (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyTemporaryPassword() {
+    if (!inviteCredential) return;
+    try {
+      await navigator.clipboard.writeText(inviteCredential.password);
+      toast('success', 'Temporary password copied');
+    } catch {
+      toast('error', 'Clipboard access is unavailable in this browser');
+    }
   }
 
   const org = data?.org;
@@ -138,14 +166,30 @@ export default function AdminOrgDetailPage() {
             <Badge tone="blue"><Users size={12} /> {data.members.length} records</Badge>
           </div>
           <form onSubmit={addMember} className="mt-4 grid gap-2 rounded-xl bg-ink-50 p-3 sm:grid-cols-[1fr_160px_auto] sm:items-end">
-            <Field label="Existing BFO account email" hint="The person must register before you can add them to this tenant.">
+            <Field label="User email" hint="Existing accounts are added; a new account is created when the email is not registered yet.">
               <input className="input" type="email" value={memberEmail} onChange={(e) => setMemberEmail(e.target.value)} placeholder="teammate@business.com" required />
+            </Field>
+            <Field label="Name (new account only)">
+              <input className="input" value={memberName} onChange={(e) => setMemberName(e.target.value)} placeholder="Team member name" />
             </Field>
             <Field label="Tenant role">
               <select className="input" value={memberRole} onChange={(e) => setMemberRole(e.target.value)}>{ROLES.map((r) => <option key={r} value={r}>{r}</option>)}</select>
             </Field>
-            <button type="submit" className="btn-primary btn-sm h-10" disabled={busy || !memberEmail.trim()}><Plus size={14} /> Add member</button>
+            <button type="submit" className="btn-primary btn-sm h-10" disabled={busy || !memberEmail.trim()}><Plus size={14} /> Add user</button>
           </form>
+          {inviteCredential ? (
+            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div><p className="text-sm font-semibold text-amber-900">One-time login details</p><p className="text-xs text-amber-800">{inviteCredential.email} · share securely with this person</p></div>
+                <button type="button" className="btn-secondary btn-sm" onClick={() => setInviteCredential(null)}>Dismiss</button>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <code className="min-w-0 flex-1 select-all break-all rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm text-ink-800">{inviteCredential.password}</code>
+                <button type="button" className="btn-secondary btn-sm" onClick={() => void copyTemporaryPassword()}><Copy size={13} /> Copy password</button>
+              </div>
+              <p className="mt-2 text-[11px] text-amber-800">This password is shown only now. Deliver it through a private channel and ask the user to change it once signed in.</p>
+            </div>
+          ) : null}
 
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-sm">
