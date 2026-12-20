@@ -6,5 +6,6 @@ export default function LoginPage() {
   // Demo accounts exist only when the demo seed is explicitly enabled —
   // production checkouts never see them.
   const demoEnabled = process.env.BFO_ENABLE_DEMO_SEED === 'true';
-  return <LoginForm demoEnabled={demoEnabled} />;
+  const inviteOnly = process.env.BFO_AUTH_PROVIDER === 'supabase';
+  return <LoginForm demoEnabled={demoEnabled} inviteOnly={inviteOnly} />;
 }
