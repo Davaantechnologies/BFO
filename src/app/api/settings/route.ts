@@ -8,7 +8,7 @@ import { writeAudit } from '@/lib/audit';
 export async function GET(req: Request) {
   const ctx = await guard(req, 'settings:manage');
   if (ctx instanceof Response) return ctx;
-  const org = db.prepare('SELECT * FROM organizations WHERE id = ?').get(ctx.orgId);
+  const org = (await db.prepare('SELECT * FROM organizations WHERE id = ?').get(ctx.orgId));
   return json({ org });
 }
 
@@ -27,30 +27,30 @@ export async function PATCH(req: Request) {
     const theme = b.receipt_theme !== undefined ? String(b.receipt_theme).toLowerCase().slice(0, 24) : undefined;
     const uploadedConfig = b.receipt_config ? await uploadDataUrls(b.receipt_config) : b.receipt_config;
     const config = b.receipt_config !== undefined ? (uploadedConfig ? JSON.stringify(uploadedConfig).slice(0, 16_000_000) : null) : undefined;
-    db.prepare(
+    (await db.prepare(
       `UPDATE organizations SET logo_url = COALESCE(?, logo_url), receipt_theme = COALESCE(?, receipt_theme), receipt_config = COALESCE(?, receipt_config) WHERE id = ?`,
-    ).run(logo ?? null, theme ?? null, config ?? null, ctx.orgId);
-    writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'RECEIPT_DESIGN_UPDATED', entity: 'organization', entityId: ctx.orgId, details: { theme, hasLogo: logo !== undefined ? !!logo : undefined } });
+    ).run(logo ?? null, theme ?? null, config ?? null, ctx.orgId));
+    (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'RECEIPT_DESIGN_UPDATED', entity: 'organization', entityId: ctx.orgId, details: { theme, hasLogo: logo !== undefined ? !!logo : undefined } }));
     return json({ ok: true });
   }
 
   if (b.plan !== undefined) {
     const plan = normalizePlan(b.plan);
-    db.prepare('UPDATE organizations SET plan = ? WHERE id = ?').run(plan, ctx.orgId);
-    writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'PLAN_CHANGED', entity: 'organization', entityId: ctx.orgId, details: { plan } });
+    (await db.prepare('UPDATE organizations SET plan = ? WHERE id = ?').run(plan, ctx.orgId));
+    (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'PLAN_CHANGED', entity: 'organization', entityId: ctx.orgId, details: { plan } }));
     return json({ ok: true, plan: PLANS[plan] });
   }
 
   if (b.onboarded_at !== undefined) {
     // Marks the onboarding wizard complete (or reopens it with null).
-    db.prepare('UPDATE organizations SET onboarded_at = COALESCE(?, onboarded_at) WHERE id = ?').run(
+    (await db.prepare('UPDATE organizations SET onboarded_at = COALESCE(?, onboarded_at) WHERE id = ?').run(
       b.onboarded_at ? String(b.onboarded_at) : null,
       ctx.orgId,
-    );
+    ));
     return json({ ok: true });
   }
 
-  db.prepare(
+  (await db.prepare(
     `UPDATE organizations SET name = COALESCE(?, name), legal_name = COALESCE(?, legal_name),
       gstin = COALESCE(?, gstin), pan = COALESCE(?, pan), address = COALESCE(?, address),
       state_code = COALESCE(?, state_code), state_name = COALESCE(?, state_name),
@@ -76,7 +76,7 @@ export async function PATCH(req: Request) {
     b.invoice_prefix ? String(b.invoice_prefix).slice(0, 10) : null,
     b.fy_start_month != null ? Number(b.fy_start_month) : null,
     ctx.orgId,
-  );
-  writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'SETTINGS_UPDATED', entity: 'organization', entityId: ctx.orgId });
+  ));
+  (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'SETTINGS_UPDATED', entity: 'organization', entityId: ctx.orgId }));
   return json({ ok: true });
 }

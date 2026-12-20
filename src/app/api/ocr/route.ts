@@ -31,7 +31,7 @@ export async function POST(req: Request) {
   const contentType = req.headers.get('content-type') || '';
   const isSample = contentType.includes('application/json') && (await req.clone().json().catch(() => ({})))?.sample;
   if (!isSample) {
-    const quotaErr = checkOcrQuota(ctx.orgId);
+    const quotaErr = (await checkOcrQuota(ctx.orgId));
     if (quotaErr) return err(quotaErr, 402, { code: 'PLAN_QUOTA' });
   }
 
@@ -42,7 +42,7 @@ export async function POST(req: Request) {
     if (!text) return err('No text provided', 422);
     if (text.length > 200_000) return err('Text too large', 422);
     const parsed = parseInvoiceText(text, null);
-    bumpOcrUsage(ctx.orgId);
+    (await bumpOcrUsage(ctx.orgId));
     return json(parsed);
   }
 
@@ -53,7 +53,7 @@ export async function POST(req: Request) {
     if (typeof pasted === 'string' && pasted.trim()) {
       if (pasted.length > 200_000) return err('Text too large (max 200KB)', 422);
       const parsed = parseInvoiceText(pasted, null);
-      bumpOcrUsage(ctx.orgId);
+      (await bumpOcrUsage(ctx.orgId));
       return json(parsed);
     }
     if (!(file instanceof File)) return err('No file or text provided', 422);
@@ -67,7 +67,7 @@ export async function POST(req: Request) {
       if (!text.trim()) return err('File is empty', 422);
       if (text.length > 200_000) return err('Text file too large (max 200KB)', 422);
       const parsed = parseInvoiceText(text, name);
-      bumpOcrUsage(ctx.orgId);
+      (await bumpOcrUsage(ctx.orgId));
       return json(parsed);
     }
 
@@ -98,7 +98,7 @@ export async function POST(req: Request) {
         }
       }
 
-      bumpOcrUsage(ctx.orgId);
+      (await bumpOcrUsage(ctx.orgId));
       if (result) return json(result);
 
       // 3) Flagged demo extraction so the review workflow never breaks.

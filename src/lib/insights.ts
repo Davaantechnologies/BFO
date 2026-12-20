@@ -24,18 +24,18 @@ function daysAgoISO(n: number): string {
  * Rule-based financial intelligence: reads live books and produces
  * explainable insights a business owner can act on immediately.
  */
-export function generateInsights(orgId: string): Insight[] {
+export async function generateInsights(orgId: string): Promise<Insight[]>{
   const out: Insight[] = [];
 
   // --- Receivables & overdue ---
-  const overdue = db
+  const overdue = (await db
     .prepare(
       `SELECT number, customer_name, total, amount_paid, due_date, issue_date
        FROM invoices
        WHERE org_id = ? AND status IN ('SENT','PARTIAL') AND due_date IS NOT NULL AND due_date < ?
        ORDER BY due_date`,
     )
-    .all(orgId, todayISO()) as Array<{
+    .all(orgId, todayISO())) as Array<{
     number: string;
     customer_name: string;
     total: number;
@@ -68,18 +68,18 @@ export function generateInsights(orgId: string): Insight[] {
   }
 
   // --- DSO (Days Sales Outstanding) ---
-  const ar = db
+  const ar = (await db
     .prepare(
       `SELECT COALESCE(SUM(total - amount_paid),0) s FROM invoices
        WHERE org_id = ? AND status IN ('SENT','PARTIAL')`,
     )
-    .get(orgId) as { s: number };
-  const revenue90 = db
+    .get(orgId)) as { s: number };
+  const revenue90 = (await db
     .prepare(
       `SELECT COALESCE(SUM(total),0) s FROM invoices
        WHERE org_id = ? AND issue_date >= ? AND status != 'CANCELLED'`,
     )
-    .get(orgId, daysAgoISO(90)) as { s: number };
+    .get(orgId, daysAgoISO(90))) as { s: number };
   if (revenue90.s > 0) {
     const dso = Math.round((ar.s / revenue90.s) * 90);
     out.push({
@@ -94,7 +94,7 @@ export function generateInsights(orgId: string): Insight[] {
   }
 
   // --- Cash position & runway ---
-  const cashRow = db
+  const cashRow = (await db
     .prepare(
       `SELECT
         COALESCE((SELECT SUM(jl.debit - jl.credit) FROM journal_lines jl
@@ -102,19 +102,19 @@ export function generateInsights(orgId: string): Insight[] {
                   JOIN accounts a ON a.id = jl.account_id
                   WHERE je.org_id = ? AND a.code IN ('1000','1010')), 0) AS cash`,
     )
-    .get(orgId) as { cash: number };
-  const expense30 = db
+    .get(orgId)) as { cash: number };
+  const expense30 = (await db
     .prepare(
       `SELECT COALESCE(SUM(total),0) s FROM purchases
        WHERE org_id = ? AND invoice_date >= ? AND status != 'CANCELLED'`,
     )
-    .get(orgId, daysAgoISO(30)) as { s: number };
-  const payable = db
+    .get(orgId, daysAgoISO(30))) as { s: number };
+  const payable = (await db
     .prepare(
       `SELECT COALESCE(SUM(total - amount_paid),0) s FROM purchases
        WHERE org_id = ? AND status = 'RECEIVED'`,
     )
-    .get(orgId) as { s: number };
+    .get(orgId)) as { s: number };
   const cash = round2(cashRow.cash);
   if (cash < 0) {
     out.push({
@@ -149,18 +149,18 @@ export function generateInsights(orgId: string): Insight[] {
   const prevDayCount = new Date(prevDate.getFullYear(), prevDate.getMonth() + 1, 0).getDate();
   const prevToDay = Math.min(todayDay, prevDayCount);
   const prevTo = `${prevPeriod}-${String(prevToDay).padStart(2, '0')}`;
-  const thisMonth = db
+  const thisMonth = (await db
     .prepare(
       `SELECT COALESCE(SUM(total),0) s, COUNT(*) c FROM invoices
        WHERE org_id = ? AND issue_date BETWEEN ? AND ? AND status != 'CANCELLED'`,
     )
-    .get(orgId, mtdFrom, mtdTo) as { s: number; c: number };
-  const lastMonth = db
+    .get(orgId, mtdFrom, mtdTo)) as { s: number; c: number };
+  const lastMonth = (await db
     .prepare(
       `SELECT COALESCE(SUM(total),0) s, COUNT(*) c FROM invoices
        WHERE org_id = ? AND issue_date BETWEEN ? AND ? AND status != 'CANCELLED'`,
     )
-    .get(orgId, `${prevPeriod}-01`, prevTo) as { s: number; c: number };
+    .get(orgId, `${prevPeriod}-01`, prevTo)) as { s: number; c: number };
   if (lastMonth.s > 0) {
     const change = ((thisMonth.s - lastMonth.s) / lastMonth.s) * 100;
     out.push({
@@ -175,7 +175,7 @@ export function generateInsights(orgId: string): Insight[] {
   }
 
   // --- Margin analysis on invoiced lines with product cost ---
-  const marginRows = db
+  const marginRows = (await db
     .prepare(
       `SELECT p.name, p.purchase_price,
               SUM(ii.line_net) revenue,
@@ -185,9 +185,9 @@ export function generateInsights(orgId: string): Insight[] {
        JOIN products p ON p.id = ii.product_id
        WHERE ii.product_id IS NOT NULL AND iv.issue_date >= ?
        GROUP BY p.id
-       HAVING revenue > 0`,
+       HAVING SUM(ii.line_net) > 0`,
     )
-    .all(orgId, daysAgoISO(90)) as Array<{
+    .all(orgId, daysAgoISO(90))) as Array<{
     name: string;
     purchase_price: number;
     revenue: number;
@@ -224,7 +224,7 @@ export function generateInsights(orgId: string): Insight[] {
   }
 
   // --- Low stock ---
-  const lowStock = db
+  const lowStock = (await db
     .prepare(
       `SELECT p.name, p.sku, p.reorder_level,
               COALESCE(SUM(il.qty), 0) qty
@@ -232,10 +232,10 @@ export function generateInsights(orgId: string): Insight[] {
        LEFT JOIN inventory_levels il ON il.product_id = p.id
        WHERE p.org_id = ? AND p.status = 'ACTIVE' AND p.reorder_level > 0
        GROUP BY p.id
-       HAVING qty <= p.reorder_level
+       HAVING COALESCE(SUM(il.qty), 0) <= p.reorder_level
        ORDER BY qty`,
     )
-    .all(orgId) as Array<{ name: string; sku: string; reorder_level: number; qty: number }>;
+    .all(orgId)) as Array<{ name: string; sku: string; reorder_level: number; qty: number }>;
   if (lowStock.length > 0) {
     out.push({
       id: 'low-stock',
@@ -250,18 +250,18 @@ export function generateInsights(orgId: string): Insight[] {
 
   // --- GST position ---
   const period = currentPeriod();
-  const gstOut = db
+  const gstOut = (await db
     .prepare(
       `SELECT COALESCE(SUM(tax_total),0) s FROM invoices
        WHERE org_id = ? AND substr(issue_date,1,7) = ? AND status IN ('SENT','PAID','PARTIAL')`,
     )
-    .get(orgId, period) as { s: number };
-  const gstIn = db
+    .get(orgId, period)) as { s: number };
+  const gstIn = (await db
     .prepare(
       `SELECT COALESCE(SUM(tax_total),0) s FROM purchases
        WHERE org_id = ? AND substr(invoice_date,1,7) = ? AND status != 'CANCELLED'`,
     )
-    .get(orgId, period) as { s: number };
+    .get(orgId, period)) as { s: number };
   const netGst = round2(gstOut.s - gstIn.s);
   out.push({
     id: 'gst-position',
@@ -275,7 +275,7 @@ export function generateInsights(orgId: string): Insight[] {
 
   // --- ITC mismatch signal ---
   try {
-    const itc = itcReconciliation(orgId, period);
+    const itc = (await itcReconciliation(orgId, period));
     if (itc.mismatched.count + itc.onlyBooks.count + itc.only2b.count > 0) {
       out.push({
         id: 'itc-risk',
@@ -301,13 +301,13 @@ export function generateInsights(orgId: string): Insight[] {
   }
 
   // --- Concentration risk ---
-  const byCustomer = db
+  const byCustomer = (await db
     .prepare(
       `SELECT customer_name, SUM(total) s FROM invoices
        WHERE org_id = ? AND issue_date >= ? AND status != 'CANCELLED'
        GROUP BY customer_name ORDER BY s DESC LIMIT 5`,
     )
-    .all(orgId, daysAgoISO(90)) as Array<{ customer_name: string; s: number }>;
+    .all(orgId, daysAgoISO(90))) as Array<{ customer_name: string; s: number }>;
   const totalRev = byCustomer.reduce((s, r) => s + r.s, 0);
   if (byCustomer.length > 0 && totalRev > 0) {
     const share = (byCustomer[0].s / totalRev) * 100;
@@ -326,11 +326,11 @@ export function generateInsights(orgId: string): Insight[] {
 
   // --- Anomaly: unusually large invoice ---
   const amounts = (
-    db
+    (await db
       .prepare(
         `SELECT total FROM invoices WHERE org_id = ? AND issue_date >= ? AND status != 'CANCELLED'`,
       )
-      .all(orgId, daysAgoISO(180)) as Array<{ total: number }>
+      .all(orgId, daysAgoISO(180))) as Array<{ total: number }>
   ).map((r) => r.total);
   if (amounts.length >= 6) {
     const mean = amounts.reduce((s, a) => s + a, 0) / amounts.length;
@@ -350,7 +350,7 @@ export function generateInsights(orgId: string): Insight[] {
   }
 
   // --- Purchase price drift ---
-  const priceDrift = db
+  const priceDrift = (await db
     .prepare(
       `SELECT p.name,
               AVG(CASE WHEN pv.rn = 1 THEN pv.unit_price END) recent,
@@ -364,10 +364,12 @@ export function generateInsights(orgId: string): Insight[] {
        JOIN products p ON p.id = pv.product_id
        WHERE pv.rn <= 2
        GROUP BY p.id
-       HAVING recent IS NOT NULL AND older IS NOT NULL AND older > 0
+       HAVING AVG(CASE WHEN pv.rn = 1 THEN pv.unit_price END) IS NOT NULL
+          AND AVG(CASE WHEN pv.rn = 2 THEN pv.unit_price END) IS NOT NULL
+          AND AVG(CASE WHEN pv.rn = 2 THEN pv.unit_price END) > 0
        LIMIT 20`,
     )
-    .all(orgId, daysAgoISO(120)) as Array<{ name: string; recent: number; older: number }>;
+    .all(orgId, daysAgoISO(120))) as Array<{ name: string; recent: number; older: number }>;
   const drift = priceDrift
     .map((r) => ({ ...r, change: ((r.recent - r.older) / r.older) * 100 }))
     .filter((r) => Math.abs(r.change) >= 8)
@@ -389,23 +391,23 @@ export function generateInsights(orgId: string): Insight[] {
 }
 
 /** Suggested automations the platform can run for the user. */
-export function automationSuggestions(orgId: string): Array<{ id: string; title: string; body: string; enabled: boolean }> {
+export async function automationSuggestions(orgId: string): Promise<{ id: string; title: string; body: string; enabled: boolean; }[]>{
   const overdueCount = (
-    db
+    (await db
       .prepare(
         `SELECT COUNT(*) c FROM invoices WHERE org_id = ? AND status IN ('SENT','PARTIAL') AND due_date < ?`,
       )
-      .get(orgId, todayISO()) as { c: number }
+      .get(orgId, todayISO())) as { c: number }
   ).c;
   const lowStockCount = (
-    db
+    (await db
       .prepare(
         `SELECT COUNT(*) c FROM (SELECT p.id FROM products p
           LEFT JOIN inventory_levels il ON il.product_id = p.id
           WHERE p.org_id = ? AND p.reorder_level > 0
           GROUP BY p.id HAVING COALESCE(SUM(il.qty),0) <= p.reorder_level)`,
       )
-      .get(orgId) as { c: number }
+      .get(orgId)) as { c: number }
   ).c;
 
   return [

@@ -24,53 +24,53 @@ export default async function ConsolePage({
   const sp = await searchParams;
   const view = sp.view === 'tasks' ? 'tasks' : 'clients';
 
-  const clients = db
+  const clients = (await db
     .prepare(
       `SELECT o.id, o.name, o.gstin, o.state_name, m.role
        FROM memberships m JOIN organizations o ON o.id = m.org_id
        WHERE m.user_id = ? AND m.status = 'ACTIVE'
        ORDER BY CASE m.role WHEN 'ACCOUNTANT' THEN 0 ELSE 1 END, o.name`,
     )
-    .all(auth.user.id) as Array<{ id: string; name: string; gstin: string | null; state_name: string; role: string }>;
+    .all(auth.user.id)) as Array<{ id: string; name: string; gstin: string | null; state_name: string; role: string }>;
 
   const today = todayISO();
 
-  const clientStats = clients.map((c) => {
-    const openTasks = db
+  const clientStats = await Promise.all(clients.map(async (c) => {
+    const openTasks = (await db
       .prepare("SELECT COUNT(*) c FROM tasks WHERE org_id = ? AND status != 'DONE'")
-      .get(c.id) as { c: number };
-    const overdueInv = db
+      .get(c.id)) as { c: number };
+    const overdueInv = (await db
       .prepare(
         `SELECT COUNT(*) c, COALESCE(SUM(total - amount_paid),0) s FROM invoices
          WHERE org_id = ? AND status IN ('SENT','PARTIAL') AND due_date < ?`,
       )
-      .get(c.id, today) as { c: number; s: number };
-    const unfiled = db
+      .get(c.id, today)) as { c: number; s: number };
+    const unfiled = (await db
       .prepare(
         `SELECT COUNT(DISTINCT substr(issue_date,1,7)) c FROM invoices
          WHERE org_id = ? AND status != 'CANCELLED'
            AND substr(issue_date,1,7) NOT IN (SELECT period FROM gst_filings WHERE org_id = ? AND status = 'FILED')`,
       )
-      .get(c.id, c.id) as { c: number };
-    const revenue90 = db
+      .get(c.id, c.id)) as { c: number };
+    const revenue90 = (await db
       .prepare(
         `SELECT COALESCE(SUM(total),0) s FROM invoices
          WHERE org_id = ? AND issue_date >= ? AND status != 'CANCELLED'`,
       )
-      .get(c.id, today.slice(0, 8) + String(Math.max(1, Number(today.slice(8, 10)) - 90)).padStart(2, '0')) as { s: number };
+      .get(c.id, today.slice(0, 8) + String(Math.max(1, Number(today.slice(8, 10)) - 90)).padStart(2, '0'))) as { s: number };
     const health =
       overdueInv.c > 2 || unfiled.c > 3 ? 'AT_RISK' : overdueInv.c > 0 || unfiled.c > 1 ? 'ATTENTION' : 'HEALTHY';
     return { ...c, open_tasks: openTasks.c, overdue: overdueInv.c, overdue_amount: overdueInv.s, unfiled: unfiled.c, revenue90: revenue90.s, health };
-  });
+  }));
 
-  const allTasks = db
+  const allTasks = (await db
     .prepare(
       `SELECT t.*, o.name AS org_name FROM tasks t JOIN organizations o ON o.id = t.org_id
        WHERE t.org_id IN (SELECT org_id FROM memberships WHERE user_id = ? AND status = 'ACTIVE')
        ORDER BY CASE t.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END,
                 CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date`,
     )
-    .all(auth.user.id) as Array<Record<string, any>>;
+    .all(auth.user.id)) as Array<Record<string, any>>;
 
   const openCount = allTasks.filter((t) => t.status !== 'DONE').length;
   const dueSoon = allTasks.filter(

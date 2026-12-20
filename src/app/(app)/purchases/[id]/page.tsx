@@ -22,29 +22,29 @@ export default async function PurchaseDetailPage({
   if (!orgId) redirect('/dashboard');
   const { id } = await params;
 
-  const pur = db.prepare('SELECT * FROM purchases WHERE id = ? AND org_id = ?').get(id, orgId) as
+  const pur = (await db.prepare('SELECT * FROM purchases WHERE id = ? AND org_id = ?').get(id, orgId)) as
     | Record<string, any>
     | undefined;
   if (!pur) notFound();
 
-  const items = db.prepare('SELECT * FROM purchase_items WHERE purchase_id = ? ORDER BY sort').all(id) as Array<
+  const items = (await db.prepare('SELECT * FROM purchase_items WHERE purchase_id = ? ORDER BY sort').all(id)) as Array<
     Record<string, any>
   >;
   const supplier = pur.supplier_id
-    ? (db.prepare('SELECT * FROM suppliers WHERE id = ? AND org_id = ?').get(pur.supplier_id, orgId) as
+    ? ((await db.prepare('SELECT * FROM suppliers WHERE id = ? AND org_id = ?').get(pur.supplier_id, orgId)) as
         | Record<string, any>
         | undefined)
     : undefined;
-  const entry = db
+  const entry = (await db
     .prepare("SELECT * FROM journal_entries WHERE org_id = ? AND ref_type = 'PURCHASE' AND ref_id = ? ORDER BY created_at DESC LIMIT 1")
-    .get(orgId, id) as Record<string, any> | undefined;
+    .get(orgId, id)) as Record<string, any> | undefined;
   const lines = entry
-    ? (db
+    ? ((await db
         .prepare(
           `SELECT jl.*, a.code, a.name FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
            WHERE jl.entry_id = ? ORDER BY a.code`,
         )
-        .all(entry.id) as Array<Record<string, any>>)
+        .all(entry.id)) as Array<Record<string, any>>)
     : [];
 
   return (

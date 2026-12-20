@@ -16,7 +16,7 @@ export async function GET(req: Request) {
   }
   sql += ` ORDER BY CASE t.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END,
            CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date`;
-  return json({ tasks: db.prepare(sql).all(...args) });
+  return json({ tasks: (await db.prepare(sql).all(...args)) });
 }
 
 export async function POST(req: Request) {
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   const b = await readJson(req);
   if (!b.title) return err('Title is required', 422);
   const id = newId('tsk');
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO tasks (id, org_id, title, description, kind, priority, status, due_date, assigned_to, created_by, client_contact)
      VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?)`,
   ).run(
@@ -39,7 +39,7 @@ export async function POST(req: Request) {
     b.assigned_to || ctx.auth.user.id,
     ctx.auth.user.id,
     b.client_contact || null,
-  );
-  writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'TASK_CREATED', entity: 'task', entityId: id, details: { title: b.title } });
+  ));
+  (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'TASK_CREATED', entity: 'task', entityId: id, details: { title: b.title } }));
   return json({ id }, 201);
 }

@@ -40,7 +40,7 @@ export default async function InvoicesPage({
     args.push(`%${q}%`, `%${q}%`);
   }
   sql += ' ORDER BY i.issue_date DESC, i.rowid DESC LIMIT 300';
-  const rows = db.prepare(sql).all(...args) as Array<Record<string, any>>;
+  const rows = (await db.prepare(sql).all(...args)) as Array<Record<string, any>>;
 
   const totals = rows.reduce(
     (acc, r) => ({

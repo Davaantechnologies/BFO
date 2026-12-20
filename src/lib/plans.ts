@@ -52,8 +52,8 @@ export function normalizePlan(value: unknown): PlanCode {
   return v === 'GO' || v === 'PRO' ? v : 'PLUS';
 }
 
-export function planOf(orgId: string): PlanDef {
-  const row = db.prepare('SELECT plan FROM organizations WHERE id = ?').get(orgId) as
+export async function planOf(orgId: string): Promise<PlanDef>{
+  const row = (await db.prepare('SELECT plan FROM organizations WHERE id = ?').get(orgId)) as
     | { plan: string | null }
     | undefined;
   return PLANS[normalizePlan(row?.plan)];
@@ -63,74 +63,74 @@ export function currentPeriod(): string {
   return new Date().toISOString().slice(0, 7); // YYYY-MM
 }
 
-export function ocrUsage(orgId: string): { period: string; used: number; limit: number } {
+export async function ocrUsage(orgId: string): Promise<{ period: string; used: number; limit: number }> {
   const period = currentPeriod();
-  const row = db
+  const row = (await db
     .prepare('SELECT count FROM ocr_usage WHERE org_id = ? AND period = ?')
-    .get(orgId, period) as { count: number } | undefined;
-  return { period, used: row?.count ?? 0, limit: planOf(orgId).ocrPerMonth };
+    .get(orgId, period)) as { count: number } | undefined;
+  return { period, used: row?.count ?? 0, limit: (await planOf(orgId)).ocrPerMonth };
 }
 
 /** Returns null when allowed, otherwise a user-facing quota error message. */
-export function checkOcrQuota(orgId: string): string | null {
-  const u = ocrUsage(orgId);
+export async function checkOcrQuota(orgId: string): Promise<string | null> {
+  const u = (await ocrUsage(orgId));
   if (u.used >= u.limit) {
-    return `OCR quota reached for ${u.period}: ${u.used}/${u.limit} on the ${planOf(orgId).label} plan. Upgrade the plan or enter bills manually.`;
+    return `OCR quota reached for ${u.period}: ${u.used}/${u.limit} on the ${(await planOf(orgId)).label} plan. Upgrade the plan or enter bills manually.`;
   }
   return null;
 }
 
-export function bumpOcrUsage(orgId: string): void {
+export async function bumpOcrUsage(orgId: string): Promise<void>{
   const period = currentPeriod();
-  db.prepare(
+  (await db.prepare(
     `INSERT INTO ocr_usage (org_id, period, count) VALUES (?, ?, 1)
-     ON CONFLICT(org_id, period) DO UPDATE SET count = count + 1`,
-  ).run(orgId, period);
+     ON CONFLICT(org_id, period) DO UPDATE SET count = ocr_usage.count + 1`,
+  ).run(orgId, period));
 }
 
-export function staffSeatUsage(orgId: string): { used: number; limit: number } {
+export async function staffSeatUsage(orgId: string): Promise<{ used: number; limit: number }> {
   const used = (
-    db.prepare('SELECT COUNT(*) c FROM memberships WHERE org_id = ?').get(orgId) as { c: number }
+    (await db.prepare('SELECT COUNT(*) c FROM memberships WHERE org_id = ?').get(orgId)) as { c: number }
   ).c;
-  return { used, limit: planOf(orgId).staffSeats };
+  return { used, limit: (await planOf(orgId)).staffSeats };
 }
 
 /** null when a new seat is allowed, otherwise the error message. */
-export function checkStaffSeat(orgId: string): string | null {
-  const s = staffSeatUsage(orgId);
+export async function checkStaffSeat(orgId: string): Promise<string | null> {
+  const s = (await staffSeatUsage(orgId));
   if (s.used >= s.limit) {
-    return `Staff seat limit reached (${s.used}/${s.limit}) on the ${planOf(orgId).label} plan. Upgrade to invite more people.`;
+    return `Staff seat limit reached (${s.used}/${s.limit}) on the ${(await planOf(orgId)).label} plan. Upgrade to invite more people.`;
   }
   return null;
 }
 
-export function warehouseUsage(orgId: string): { used: number; limit: number } {
+export async function warehouseUsage(orgId: string): Promise<{ used: number; limit: number }> {
   const used = (
-    db.prepare('SELECT COUNT(*) c FROM warehouses WHERE org_id = ?').get(orgId) as { c: number }
+    (await db.prepare('SELECT COUNT(*) c FROM warehouses WHERE org_id = ?').get(orgId)) as { c: number }
   ).c;
-  return { used, limit: planOf(orgId).warehouses };
+  return { used, limit: (await planOf(orgId)).warehouses };
 }
 
-export function checkWarehouseLimit(orgId: string): string | null {
-  const w = warehouseUsage(orgId);
+export async function checkWarehouseLimit(orgId: string): Promise<string | null> {
+  const w = (await warehouseUsage(orgId));
   if (w.used >= w.limit) {
-    return `Warehouse limit reached (${w.used}/${w.limit}) on the ${planOf(orgId).label} plan. Upgrade for more locations.`;
+    return `Warehouse limit reached (${w.used}/${w.limit}) on the ${(await planOf(orgId)).label} plan. Upgrade for more locations.`;
   }
   return null;
 }
 
 /** Snapshot for the settings screen. */
-export function planSnapshot(orgId: string): {
+export async function planSnapshot(orgId: string): Promise<{
   plan: PlanDef;
   ocr: { used: number; limit: number; period: string };
   seats: { used: number; limit: number };
   warehouses: { used: number; limit: number };
-} {
-  const ocr = ocrUsage(orgId);
+}> {
+  const ocr = (await ocrUsage(orgId));
   return {
-    plan: planOf(orgId),
+    plan: (await planOf(orgId)),
     ocr: { used: ocr.used, limit: ocr.limit, period: ocr.period },
-    seats: staffSeatUsage(orgId),
-    warehouses: warehouseUsage(orgId),
+    seats: (await staffSeatUsage(orgId)),
+    warehouses: (await warehouseUsage(orgId)),
   };
 }

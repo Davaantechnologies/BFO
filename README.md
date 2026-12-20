@@ -8,14 +8,13 @@ BFO is a business-finance application for small businesses and their accountants
 
 - Next.js 15, React 19 and TypeScript
 - Tailwind CSS and Lucide icons
-- Node.js built-in `node:sqlite` database driver
-- SQLite database (default: `data/bfo.sqlite`)
+- PostgreSQL only — Supabase is the database for every environment (SQLite was removed before public launch: ephemeral host filesystems would wipe a SQLite file on restart)
 - Custom session authentication, organisation memberships and role-based access control
 - Double-entry journal and financial reporting modules
 - Local heuristic parser for text invoices
 - Configurable external OCR adapter for PDF/image documents
 
-Use Node.js **22.13.0 or later in the 22.x line** for the current built-in SQLite implementation.
+Use Node.js **22.x** (`.nvmrc` pins 22.13.0; `engines.node` enforces 22.x).
 
 ## Local setup
 
@@ -23,7 +22,9 @@ Use Node.js **22.13.0 or later in the 22.x line** for the current built-in SQLit
 npm ci
 ```
 
-Copy `.env.example` to `.env.local`, then run:
+Copy `.env.example` to `.env.local` and set `DATABASE_URL` (Supabase
+Dashboard → Connect → Connection string; BFO is Postgres-only, there is no
+SQLite fallback), then run:
 
 ```bash
 npm run dev
@@ -45,15 +46,18 @@ These are development-only credentials. Do not expose demo accounts or demo data
 ## Commands
 
 ```bash
-npm run dev          # local development server
+npm run dev          # local development server (requires DATABASE_URL)
 npm run typecheck    # TypeScript check
 npm test             # core unit tests
 npm run build        # production build
+npm run db:migrate   # apply supabase/schema.sql (idempotent)
 npm run db:seed      # seed an empty local database
-npm run db:reset     # destructive local demo reset
+npm run db:reset     # destructive local demo reset (needs BFO_ALLOW_DESTRUCTIVE_SEED=true)
+npm run smoke        # 97-check end-to-end suite against a running server
 ```
 
-GitHub Actions runs dependency installation, TypeScript checking, core tests and a production build on pushes and pull requests.
+GitHub Actions runs type checking, core tests, a production build and the
+full smoke suite against a real Postgres service on pushes and pull requests.
 
 ## Accounting behaviour and remaining limitations
 
@@ -106,18 +110,25 @@ The filing action records a **manual filing confirmation only** after the user c
 
 ## Production deployment constraints
 
-The current database adapter is SQLite and is intended for local development or an explicitly approved **single application instance** with persistent mounted storage. It is not a multi-replica or serverless database architecture.
+BFO is **PostgreSQL-only** (Supabase) in every environment. There is no SQLite
+path: hosts with ephemeral filesystems (Heroku-style) would silently delete a
+SQLite file on restart, so a file-based database is not used anywhere — not even
+for local development. Local dev sets `DATABASE_URL` to the Supabase project (or
+any Postgres) in `.env.local`.
 
-For a single-instance production deployment, configure:
+Production configuration:
 
 ```dotenv
-DATABASE_PATH=/var/lib/bfo/bfo.sqlite
-BFO_ALLOW_SQLITE_PRODUCTION=true
+DATABASE_URL=postgresql://bfo_app:<password>@db.<ref>.supabase.co:5432/postgres
 BFO_ENABLE_DEMO_SEED=false
 BFO_ALLOW_DESTRUCTIVE_SEED=false
+BFO_DB_AUTO_MIGRATE=false      # schema applied by `npm run db:migrate`, not the app
 ```
 
-Production startup requires an explicit persistent `DATABASE_PATH` and opt-in to SQLite. Use a compatible persistent local volume for the database and WAL files, and establish tested backups and recovery. Do not run multiple instances with separate local SQLite files and assume they share one ledger. Before horizontal scaling, serverless deployment or a multi-worker rollout, migrate to a production database such as PostgreSQL and implement managed migrations, backup/restore drills, monitoring and concurrency tests.
+Deployments run `npm run db:migrate` once per release with an owner/migration
+credential; the runtime connects as the least-privilege `bfo_app` role (DML
+only). Backups/restore: see `docs/DATABASE_OPERATIONS.md` (Supabase Free has no
+automated backups — required before real customer data).
 
 Other production requirements include a real OCR provider, an authorised GST/GSP integration if electronic filing is required, payment/bank integrations with reconciliation and webhook verification, independent security review, login rate limiting, session revocation, and accountant-reviewed tax/accounting fixtures.
 

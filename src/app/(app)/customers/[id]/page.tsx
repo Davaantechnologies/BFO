@@ -20,17 +20,17 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   if (!orgId) redirect('/dashboard');
   const { id } = await params;
 
-  const c = db.prepare('SELECT * FROM customers WHERE id = ? AND org_id = ?').get(id, orgId) as
+  const c = (await db.prepare('SELECT * FROM customers WHERE id = ? AND org_id = ?').get(id, orgId)) as
     | Record<string, any>
     | undefined;
   if (!c) notFound();
 
-  const invoices = db
+  const invoices = (await db
     .prepare(
       `SELECT *, (total - amount_paid) AS balance FROM invoices
        WHERE org_id = ? AND customer_id = ? ORDER BY issue_date DESC LIMIT 100`,
     )
-    .all(orgId, id) as Array<Record<string, any>>;
+    .all(orgId, id)) as Array<Record<string, any>>;
 
   const open = invoices.filter((i) => ['SENT', 'PARTIAL'].includes(i.status));
   const totalBilled = invoices.filter((i) => i.status !== 'CANCELLED').reduce((s, i) => s + Number(i.total), 0);

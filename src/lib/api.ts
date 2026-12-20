@@ -1,5 +1,6 @@
+import { ipRequestOverLimit } from '@/lib/rate-limit';
 import { db } from './db';
-import { getAuth, resolveOrgId, roleFor, type AuthContext } from './auth';
+import { getAuth, resolveOrgId, roleFor, isSuperadmin, type AuthContext } from './auth';
 import { can, type Action, type Role } from './rbac';
 
 export function json(data: unknown, status = 200): Response {
@@ -67,6 +68,11 @@ export async function guard(
   req: Request,
   action?: Action,
 ): Promise<ReqCtx | Response> {
+  // Per-IP flood protection (generous — strict limits live on auth/AI routes).
+  const volRetry = ipRequestOverLimit(req, 'api', 1000, 60_000);
+  if (volRetry > 0) {
+    return err('Too many requests. Please slow down.', 429, { retryAfterSec: volRetry });
+  }
   const originError = assertSameOrigin(req);
   if (originError) return originError;
   const auth = await getAuth();
@@ -78,18 +84,22 @@ export async function guard(
   if (!role) return err('Not a member of this workspace', 403);
   if (action && !can(role, action)) return err('You do not have permission for this action', 403);
 
-  // Platform state: suspended workspaces are read-only for members; expired
+  // Platform state: suspended workspaces are read-only — GET/HEAD stay open so
+  // historical records remain accessible, every write is blocked; expired
   // trials block writes (settings/auth stay open so the plan can be changed).
-  const orgState = db
+  const orgState = (await db
     .prepare('SELECT status, trial_ends_at FROM organizations WHERE id = ?')
-    .get(orgId) as { status?: string; trial_ends_at?: string | null } | undefined;
-  if (orgState?.status === 'SUSPENDED') {
-    return err('This workspace has been suspended by the platform administrator. Contact support@gensolutions.in.', 403);
-  }
+    .get(orgId)) as { status?: string; trial_ends_at?: string | null } | undefined;
   const isWrite = req.method !== 'GET' && req.method !== 'HEAD';
+  if (orgState?.status === 'SUSPENDED' && isWrite) {
+    return err(
+      'This workspace has been suspended by the platform administrator and is read-only. Contact support@gensolutions.in.',
+      403,
+    );
+  }
   const path = url.pathname;
   const exempt = path.startsWith('/api/auth/') || path.startsWith('/api/settings') || path.startsWith('/api/onboarding');
-  if (isWrite && !exempt && !auth.user.is_superadmin) {
+  if (isWrite && !exempt && !isSuperadmin(auth)) {
     const trialEnds = orgState?.trial_ends_at;
     if (trialEnds && trialEnds < new Date().toISOString()) {
       return err('Your 1-month free trial has ended. Choose a plan to keep billing — your data is safe.', 402, { code: 'TRIAL_EXPIRED' });

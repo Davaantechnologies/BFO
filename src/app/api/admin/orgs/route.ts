@@ -14,7 +14,7 @@ export async function GET(req: Request) {
   const q = (searchParams.get('q') || '').trim().toLowerCase();
   const status = searchParams.get('status') || '';
 
-  const orgs = db
+  const orgs = (await db
     .prepare(
       `SELECT o.id, o.name, o.legal_name, o.email, o.phone, o.plan, o.status,
               o.trial_ends_at, o.onboarded_at, o.created_at,
@@ -26,7 +26,7 @@ export async function GET(req: Request) {
        FROM organizations o
        ORDER BY o.created_at DESC`,
     )
-    .all() as Array<Record<string, unknown>>;
+    .all()) as Array<Record<string, unknown>>;
 
   const filtered = orgs.filter((o) => {
     if (status && String(o.status) !== status) return false;

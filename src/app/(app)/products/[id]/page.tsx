@@ -19,40 +19,40 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
   if (!orgId) redirect('/dashboard');
   const { id } = await params;
 
-  const product = db.prepare('SELECT * FROM products WHERE id = ? AND org_id = ?').get(id, orgId) as
+  const product = (await db.prepare('SELECT * FROM products WHERE id = ? AND org_id = ?').get(id, orgId)) as
     | Record<string, any>
     | undefined;
   if (!product) notFound();
 
-  const levels = db
+  const levels = (await db
     .prepare(
       `SELECT il.qty, w.name AS warehouse, w.location FROM inventory_levels il
        JOIN warehouses w ON w.id = il.warehouse_id WHERE il.product_id = ?`,
     )
-    .all(id) as Array<{ qty: number; warehouse: string; location: string | null }>;
+    .all(id)) as Array<{ qty: number; warehouse: string; location: string | null }>;
   const totalStock = levels.reduce((s, l) => s + Number(l.qty), 0);
 
-  const moves = db
+  const moves = (await db
     .prepare(
       `SELECT s.delta, s.reason, s.note, s.created_at, s.ref_type FROM stock_moves s
        WHERE s.product_id = ? ORDER BY s.created_at DESC, s.rowid DESC LIMIT 15`,
     )
-    .all(id) as Array<Record<string, any>>;
+    .all(id)) as Array<Record<string, any>>;
 
-  const sales = db
+  const sales = (await db
     .prepare(
       `SELECT COUNT(*) c, COALESCE(SUM(ii.line_net),0) revenue FROM invoice_items ii
        JOIN invoices iv ON iv.id = ii.invoice_id
        WHERE ii.product_id = ? AND iv.org_id = ? AND iv.status != 'CANCELLED'`,
     )
-    .get(id, orgId) as { c: number; revenue: number };
-  const purchases = db
+    .get(id, orgId)) as { c: number; revenue: number };
+  const purchases = (await db
     .prepare(
       `SELECT COUNT(*) c, COALESCE(SUM(pi.line_net),0) cost FROM purchase_items pi
        JOIN purchases pu ON pu.id = pi.purchase_id
        WHERE pi.product_id = ? AND pu.org_id = ? AND pu.status != 'CANCELLED'`,
     )
-    .get(id, orgId) as { c: number; cost: number };
+    .get(id, orgId)) as { c: number; cost: number };
 
   const margin =
     sales.revenue > 0

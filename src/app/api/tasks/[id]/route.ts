@@ -10,14 +10,14 @@ export async function PATCH(req: Request, { params }: Params) {
   const ctx = await guard(req, 'task:manage');
   if (ctx instanceof Response) return ctx;
   const { id } = await params;
-  const task = db.prepare('SELECT * FROM tasks WHERE id = ? AND org_id = ?').get(id, ctx.orgId) as
+  const task = (await db.prepare('SELECT * FROM tasks WHERE id = ? AND org_id = ?').get(id, ctx.orgId)) as
     | Record<string, any>
     | undefined;
   if (!task) return err('Task not found', 404);
   const b = await readJson(req);
   if (b.status && !STATUSES.includes(String(b.status))) return err('Invalid status', 422);
 
-  db.prepare(
+  (await db.prepare(
     `UPDATE tasks SET title = COALESCE(?, title), description = COALESCE(?, description),
       kind = COALESCE(?, kind), priority = COALESCE(?, priority), status = COALESCE(?, status),
       due_date = COALESCE(?, due_date), assigned_to = COALESCE(?, assigned_to),
@@ -33,9 +33,9 @@ export async function PATCH(req: Request, { params }: Params) {
     b.assigned_to ?? null,
     id,
     ctx.orgId,
-  );
+  ));
   if (b.status && b.status !== task.status) {
-    writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'TASK_STATUS_CHANGED', entity: 'task', entityId: id, details: { from: task.status, to: b.status } });
+    (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'TASK_STATUS_CHANGED', entity: 'task', entityId: id, details: { from: task.status, to: b.status } }));
   }
   return json({ ok: true });
 }
@@ -44,11 +44,11 @@ export async function DELETE(req: Request, { params }: Params) {
   const ctx = await guard(req, 'task:manage');
   if (ctx instanceof Response) return ctx;
   const { id } = await params;
-  const task = db.prepare('SELECT id, title FROM tasks WHERE id = ? AND org_id = ?').get(id, ctx.orgId) as
+  const task = (await db.prepare('SELECT id, title FROM tasks WHERE id = ? AND org_id = ?').get(id, ctx.orgId)) as
     | { id: string; title: string }
     | undefined;
   if (!task) return err('Task not found', 404);
-  db.prepare('DELETE FROM tasks WHERE id = ? AND org_id = ?').run(id, ctx.orgId);
-  writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'TASK_DELETED', entity: 'task', entityId: id, details: { title: task.title } });
+  (await db.prepare('DELETE FROM tasks WHERE id = ? AND org_id = ?').run(id, ctx.orgId));
+  (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'TASK_DELETED', entity: 'task', entityId: id, details: { title: task.title } }));
   return json({ ok: true });
 }

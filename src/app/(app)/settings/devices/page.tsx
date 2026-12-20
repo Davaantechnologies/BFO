@@ -17,14 +17,14 @@ export default async function DevicesPage() {
   if (!orgId) redirect('/dashboard');
 
   const samples = plain(
-    db
+    (await db
       .prepare(
         `SELECT p.id, p.name, p.sku, p.barcode,
            COALESCE((SELECT SUM(qty) FROM inventory_levels il WHERE il.product_id = p.id), 0) AS stock
          FROM products p WHERE p.org_id = ? AND p.barcode IS NOT NULL
          ORDER BY p.name LIMIT 3`,
       )
-      .all(orgId),
+      .all(orgId)),
   ) as Array<{ id: string; name: string; sku: string; barcode: string | null; stock: number }>;
 
   return (

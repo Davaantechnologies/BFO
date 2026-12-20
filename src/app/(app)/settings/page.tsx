@@ -18,8 +18,8 @@ export default async function SettingsPage() {
   const orgId = await resolveOrgId(auth, new URL('/settings', 'http://internal'));
   if (!orgId) return null;
 
-  const org = db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId) as Record<string, any>;
-  const stats = db
+  const org = (await db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId)) as Record<string, any>;
+  const stats = (await db
     .prepare(
       `SELECT
         (SELECT COUNT(*) FROM invoices WHERE org_id = ?) invoices,
@@ -28,7 +28,7 @@ export default async function SettingsPage() {
         (SELECT COUNT(*) FROM products WHERE org_id = ?) products,
         (SELECT COUNT(*) FROM memberships WHERE org_id = ?) members`,
     )
-    .get(orgId, orgId, orgId, orgId, orgId) as Record<string, number>;
+    .get(orgId, orgId, orgId, orgId, orgId)) as Record<string, number>;
 
   return (
     <div className="max-w-4xl">
@@ -39,7 +39,7 @@ export default async function SettingsPage() {
       />
 
       <div className="mb-5">
-        <PlanCard snapshot={plain(planSnapshot(orgId)) as never} canManage />
+        <PlanCard snapshot={plain((await planSnapshot(orgId))) as never} canManage />
       </div>
 
       <a

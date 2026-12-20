@@ -23,8 +23,8 @@ export default async function InsightsPage() {
   const orgId = await resolveOrgId(auth, new URL('/insights', 'http://internal'));
   if (!orgId) return null;
 
-  const insights = generateInsights(orgId);
-  const automations = automationSuggestions(orgId);
+  const insights = (await generateInsights(orgId));
+  const automations = (await automationSuggestions(orgId));
 
   const counts = insights.reduce(
     (acc, i) => ({ ...acc, [i.severity]: (acc[i.severity] || 0) + 1 }),

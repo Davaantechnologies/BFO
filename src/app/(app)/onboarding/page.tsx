@@ -16,7 +16,7 @@ export default async function OnboardingPage() {
   const membership = auth.memberships.find((m) => m.org_id === orgId) ?? auth.primaryOrg;
   if (!membership || membership.role !== 'OWNER') redirect('/dashboard');
 
-  const org = db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId) as Record<string, unknown> | undefined;
+  const org = (await db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId)) as Record<string, unknown> | undefined;
   if (!org) redirect('/dashboard');
   if (org.onboarded_at) redirect('/dashboard');
 

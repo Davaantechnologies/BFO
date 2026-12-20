@@ -27,7 +27,7 @@ export default async function InventoryPage({
   const q = (sp.q || '').trim();
   const onlyLow = sp.low === '1';
 
-  const levels = db
+  const levels = (await db
     .prepare(
       `SELECT p.id, p.sku, p.name, p.unit, p.reorder_level, p.purchase_price, p.sale_price, p.status,
               COALESCE(SUM(il.qty), 0) AS stock,
@@ -38,9 +38,9 @@ export default async function InventoryPage({
        GROUP BY p.id
        ORDER BY (CASE WHEN p.reorder_level > 0 AND COALESCE(SUM(il.qty),0) <= p.reorder_level THEN 0 ELSE 1 END), p.name`,
     )
-    .all(orgId) as Array<Record<string, any>>;
+    .all(orgId)) as Array<Record<string, any>>;
 
-  const perWarehouse = db
+  const perWarehouse = (await db
     .prepare(
       `SELECT w.name AS warehouse, COUNT(DISTINCT il.product_id) AS skus, COALESCE(SUM(il.qty),0) AS units,
               COALESCE(SUM(il.qty * p.purchase_price),0) AS value
@@ -50,9 +50,9 @@ export default async function InventoryPage({
        WHERE w.org_id = ?
        GROUP BY w.id ORDER BY w.is_default DESC`,
     )
-    .all(orgId) as Array<Record<string, any>>;
+    .all(orgId)) as Array<Record<string, any>>;
 
-  const moves = db
+  const moves = (await db
     .prepare(
       `SELECT s.*, p.sku, p.name AS product_name, w.name AS warehouse, u.name AS actor
        FROM stock_moves s
@@ -61,7 +61,7 @@ export default async function InventoryPage({
        LEFT JOIN users u ON u.id = s.created_by
        WHERE s.org_id = ? ORDER BY s.created_at DESC, s.rowid DESC LIMIT 40`,
     )
-    .all(orgId) as Array<Record<string, any>>;
+    .all(orgId)) as Array<Record<string, any>>;
 
   const totalValue = levels.reduce((s, r) => s + Number(r.stock_value), 0);
   const totalUnits = levels.reduce((s, r) => s + Number(r.stock), 0);

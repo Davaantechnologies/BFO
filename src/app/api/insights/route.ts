@@ -6,8 +6,8 @@ export async function GET(req: Request) {
   const ctx = await guard(req, 'insights:view');
   if (ctx instanceof Response) return ctx;
   return json({
-    insights: generateInsights(ctx.orgId),
-    automations: automationSuggestions(ctx.orgId),
+    insights: (await generateInsights(ctx.orgId)),
+    automations: (await automationSuggestions(ctx.orgId)),
     ai: { enabled: aiEnabled(), model: aiModel() },
   });
 }

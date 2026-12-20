@@ -151,13 +151,13 @@ export function extractJson<T>(raw: string): T | null {
  * Compact digest of the org's books — the grounding context sent to the
  * model so answers and insights cite real numbers only.
  */
-export function buildBooksDigest(orgId: string): string {
+export async function buildBooksDigest(orgId: string): Promise<string>{
   const today = todayISO();
-  const org = db
+  const org = (await db
     .prepare('SELECT name, gstin, state_name FROM organizations WHERE id = ?')
-    .get(orgId) as { name: string; gstin: string | null; state_name: string } | undefined;
+    .get(orgId)) as { name: string; gstin: string | null; state_name: string } | undefined;
 
-  const k = db
+  const k = (await db
     .prepare(
       `SELECT
         (SELECT COALESCE(SUM(total),0) FROM invoices WHERE org_id = ? AND issue_date >= ? AND status != 'CANCELLED') AS revenue_30,
@@ -168,59 +168,59 @@ export function buildBooksDigest(orgId: string): string {
         (SELECT COALESCE(SUM(total - amount_paid),0) FROM invoices WHERE org_id = ? AND status IN ('SENT','PARTIAL') AND due_date < ?) AS overdue_amount,
         (SELECT COUNT(*) FROM invoices WHERE org_id = ? AND status = 'DRAFT') AS drafts`,
     )
-    .get(orgId, daysAgo(30), orgId, orgId, orgId, orgId, today, orgId, today, orgId) as Record<
+    .get(orgId, daysAgo(30), orgId, orgId, orgId, orgId, today, orgId, today, orgId)) as Record<
     string,
     number
   >;
 
-  const cash = db
+  const cash = (await db
     .prepare(
       `SELECT COALESCE((SELECT SUM(jl.debit - jl.credit) FROM journal_lines jl
         JOIN journal_entries je ON je.id = jl.entry_id
         JOIN accounts a ON a.id = jl.account_id
         WHERE je.org_id = ? AND a.code IN ('1000','1010')), 0) AS cash`,
     )
-    .get(orgId) as { cash: number };
+    .get(orgId)) as { cash: number };
 
-  const gst = db
+  const gst = (await db
     .prepare(
       `SELECT
         (SELECT COALESCE(SUM(tax_total),0) FROM invoices WHERE org_id = ? AND substr(issue_date,1,7) = ? AND status IN ('SENT','PAID','PARTIAL')) AS output,
         (SELECT COALESCE(SUM(tax_total),0) FROM purchases WHERE org_id = ? AND substr(invoice_date,1,7) = ? AND status != 'CANCELLED') AS input`,
     )
-    .get(orgId, today.slice(0, 7), orgId, today.slice(0, 7)) as { output: number; input: number };
+    .get(orgId, today.slice(0, 7), orgId, today.slice(0, 7))) as { output: number; input: number };
 
-  const overdue = db
+  const overdue = (await db
     .prepare(
       `SELECT number, customer_name, total - amount_paid AS due, due_date
        FROM invoices WHERE org_id = ? AND status IN ('SENT','PARTIAL') AND due_date IS NOT NULL AND due_date < ?
        ORDER BY due_date LIMIT 5`,
     )
-    .all(orgId, today) as Array<Record<string, unknown>>;
+    .all(orgId, today)) as Array<Record<string, unknown>>;
 
-  const topCustomers = db
+  const topCustomers = (await db
     .prepare(
       `SELECT customer_name, SUM(total) AS total FROM invoices
        WHERE org_id = ? AND issue_date >= ? AND status != 'CANCELLED'
        GROUP BY customer_name ORDER BY total DESC LIMIT 5`,
     )
-    .all(orgId, daysAgo(90)) as Array<Record<string, unknown>>;
+    .all(orgId, daysAgo(90))) as Array<Record<string, unknown>>;
 
-  const lowStock = db
+  const lowStock = (await db
     .prepare(
       `SELECT p.name, p.reorder_level, COALESCE(SUM(il.qty),0) AS stock
        FROM products p LEFT JOIN inventory_levels il ON il.product_id = p.id
        WHERE p.org_id = ? AND p.reorder_level > 0
-       GROUP BY p.id HAVING stock <= p.reorder_level ORDER BY stock LIMIT 5`,
+       GROUP BY p.id HAVING COALESCE(SUM(il.qty),0) <= p.reorder_level ORDER BY stock LIMIT 5`,
     )
-    .all(orgId) as Array<Record<string, unknown>>;
+    .all(orgId)) as Array<Record<string, unknown>>;
 
-  const recent = db
+  const recent = (await db
     .prepare(
       `SELECT number, customer_name, total, status, issue_date FROM invoices
        WHERE org_id = ? ORDER BY issue_date DESC, rowid DESC LIMIT 5`,
     )
-    .all(orgId) as Array<Record<string, unknown>>;
+    .all(orgId)) as Array<Record<string, unknown>>;
 
   const gstNet = round2((gst.output || 0) - (gst.input || 0));
   const lines: string[] = [
@@ -232,7 +232,7 @@ export function buildBooksDigest(orgId: string): string {
     `GST this month — output (sales tax): ₹${round2(gst.output)} | input credit (ITC): ₹${round2(gst.input)} | net payable: ₹${gstNet}`,
   ];
 
-  const aging = db
+  const aging = (await db
     .prepare(
       `SELECT
         SUM(CASE WHEN due_date >= ? THEN total - amount_paid ELSE 0 END) AS current,
@@ -249,7 +249,7 @@ export function buildBooksDigest(orgId: string): string {
       daysAgo(60),
       daysAgo(60),
       orgId,
-    ) as Record<string, number | null>;
+    )) as Record<string, number | null>;
 
   lines.push(
     `Receivables aging — current: ₹${round2(aging.current || 0)} | 1-30d: ₹${round2(aging.d30 || 0)} | 31-60d: ₹${round2(aging.d60 || 0)} | 60d+: ₹${round2(aging.d90 || 0)}`,

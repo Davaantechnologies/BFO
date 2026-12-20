@@ -29,7 +29,7 @@ export async function GET(req: Request) {
     args.push(`%${q}%`, `%${q}%`);
   }
   sql += ' ORDER BY i.issue_date DESC, i.rowid DESC LIMIT 300';
-  const rows = db.prepare(sql).all(...args) as Array<Record<string, unknown>>;
+  const rows = (await db.prepare(sql).all(...args)) as Array<Record<string, unknown>>;
   const withStatus = rows.map((r) => ({ ...r, effective_status: effectiveStatus(r as never) }));
   return json({ invoices: withStatus });
 }
@@ -41,9 +41,9 @@ export async function POST(req: Request) {
   const itemsIn: any[] = Array.isArray(b.items) ? b.items : [];
   if (!itemsIn.length) return err('Add at least one line item', 422);
 
-  const org = db
+  const org = (await db
     .prepare('SELECT state_code, state_name FROM organizations WHERE id = ?')
-    .get(ctx.orgId) as { state_code: string; state_name: string };
+    .get(ctx.orgId)) as { state_code: string; state_name: string };
 
   let customerName = String(b.customer_name || '').trim();
   let customerGstin: string | null = b.customer_gstin ?? null;
@@ -52,9 +52,9 @@ export async function POST(req: Request) {
   let customerId: string | null = null;
 
   if (b.customer_id) {
-    const c = db
+    const c = (await db
       .prepare('SELECT id, name, gstin, state_code, state_name FROM customers WHERE id = ? AND org_id = ?')
-      .get(b.customer_id, ctx.orgId) as
+      .get(b.customer_id, ctx.orgId)) as
       | { id: string; name: string; gstin: string | null; state_code: string; state_name: string }
       | undefined;
     if (!c) return err('Customer not found', 404);
@@ -97,9 +97,9 @@ export async function POST(req: Request) {
     let unit = raw.unit || 'PCS';
     let gstRate = Number(raw.gst_rate) || 0;
     if (raw.product_id) {
-      const p = db
+      const p = (await db
         .prepare('SELECT id, name, hsn_code, unit, gst_rate FROM products WHERE id = ? AND org_id = ?')
-        .get(raw.product_id, ctx.orgId) as
+        .get(raw.product_id, ctx.orgId)) as
         | { id: string; name: string; hsn_code: string | null; unit: string; gst_rate: number }
         | undefined;
       if (!p) return err('Product not found in catalogue', 404);
@@ -153,11 +153,11 @@ export async function POST(req: Request) {
   const status = b.status === 'DRAFT' ? 'DRAFT' : 'SENT';
 
   const invoiceId = newId('inv');
-  const number = nextDocNumber(ctx.orgId, 'INVOICE');
+  const number = (await nextDocNumber(ctx.orgId, 'INVOICE'));
 
   try {
-    tx(() => {
-      db.prepare(
+    await tx(async () => {
+      (await db.prepare(
         `INSERT INTO invoices (id, org_id, number, customer_id, customer_name, customer_gstin, issue_date, due_date,
           pos_state_code, pos_state_name, reverse_charge, status, subtotal, discount_total, tax_total, round_off,
           total, amount_paid, notes, terms, created_by, payment_mode)
@@ -184,10 +184,11 @@ export async function POST(req: Request) {
         b.terms || null,
         ctx.auth.user.id,
         b.payment_mode ? String(b.payment_mode).toUpperCase().slice(0, 16) : null,
-      );
-      items.forEach((it, i) => {
+      ));
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
         const r = lineOf(it);
-        db.prepare(
+        (await db.prepare(
           `INSERT INTO invoice_items (id, invoice_id, product_id, description, hsn_code, unit, qty, unit_price,
             discount_pct, gst_rate, line_net, tax_amount, line_total, sort)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -206,10 +207,10 @@ export async function POST(req: Request) {
           r.tax,
           round2(r.taxable + r.tax),
           i,
-        );
-      });
+        ));
+      }
       if (status === 'SENT') {
-        postInvoice(
+        await postInvoice(
           {
             id: invoiceId,
             org_id: ctx.orgId,
@@ -225,7 +226,7 @@ export async function POST(req: Request) {
         );
         for (const it of items) {
           if (!it.product_id) continue;
-          moveStock({
+          await moveStock({
             orgId: ctx.orgId,
             productId: it.product_id,
             warehouseId: null,
@@ -240,14 +241,14 @@ export async function POST(req: Request) {
         if (b.pay_now && b.payment_mode && String(b.payment_mode).toUpperCase() !== 'CREDIT') {
           const payMode = String(b.payment_mode).toUpperCase();
           const paymentId = newId('pay');
-          db.prepare(
+          (await db.prepare(
             `INSERT INTO payments (id, org_id, direction, party_type, party_id, party_name, invoice_id, amount, mode, ref_no, paid_date, notes, created_by)
              VALUES (?, ?, 'IN', 'CUSTOMER', ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
           ).run(
             paymentId, ctx.orgId, customerId, customerName, invoiceId, total,
             payMode, issueDate, b.notes || null, ctx.auth.user.id,
-          );
-          postPayment({
+          ));
+          (await postPayment({
             id: paymentId,
             org_id: ctx.orgId,
             direction: 'IN',
@@ -259,8 +260,8 @@ export async function POST(req: Request) {
             mode: payMode,
             paid_date: issueDate,
             created_by: ctx.auth.user.id,
-          });
-          db.prepare('UPDATE invoices SET amount_paid = ? WHERE id = ?').run(total, invoiceId);
+          }));
+          (await db.prepare('UPDATE invoices SET amount_paid = ? WHERE id = ?').run(total, invoiceId));
         }
       }
     });
@@ -268,9 +269,9 @@ export async function POST(req: Request) {
     return err(`Could not create invoice: ${(e as Error).message}`, 500);
   }
 
-  writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'INVOICE_CREATED', entity: 'invoice', entityId: invoiceId, details: { number, total } });
+  (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'INVOICE_CREATED', entity: 'invoice', entityId: invoiceId, details: { number, total } }));
   if (status === 'SENT') {
-    notifyLowStockIfAny(ctx.orgId, items.map((it) => it.product_id), `After sale ${number}`);
+    (await notifyLowStockIfAny(ctx.orgId, items.map((it) => it.product_id), `After sale ${number}`));
   }
   return json({ id: invoiceId, number }, 201);
 }

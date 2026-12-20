@@ -16,7 +16,7 @@ export async function GET(req: Request) {
     args.push(direction);
   }
   sql += ' ORDER BY paid_date DESC, rowid DESC LIMIT 300';
-  return json({ payments: db.prepare(sql).all(...args) });
+  return json({ payments: (await db.prepare(sql).all(...args)) });
 }
 
 /** Record a standalone payment (receipt or payout not tied to an invoice). */
@@ -40,9 +40,9 @@ export async function POST(req: Request) {
   let appliedAmount = 0;
 
   try {
-    tx(() => {
+    await tx(async () => {
       if (direction === 'IN' && b.invoice_id) {
-        const inv = db.prepare('SELECT * FROM invoices WHERE id = ? AND org_id = ?').get(b.invoice_id, ctx.orgId) as
+        const inv = (await db.prepare('SELECT * FROM invoices WHERE id = ? AND org_id = ?').get(b.invoice_id, ctx.orgId)) as
           | Record<string, any>
           | undefined;
         if (!inv) throw new Error('Invoice not found');
@@ -54,7 +54,7 @@ export async function POST(req: Request) {
         appliedAmount = amount;
       }
       if (direction === 'OUT' && b.purchase_id) {
-        const pur = db.prepare('SELECT * FROM purchases WHERE id = ? AND org_id = ?').get(b.purchase_id, ctx.orgId) as
+        const pur = (await db.prepare('SELECT * FROM purchases WHERE id = ? AND org_id = ?').get(b.purchase_id, ctx.orgId)) as
           | Record<string, any>
           | undefined;
         if (!pur) throw new Error('Purchase not found');
@@ -66,7 +66,7 @@ export async function POST(req: Request) {
         appliedAmount = amount;
       }
 
-      db.prepare(
+      (await db.prepare(
         `INSERT INTO payments (id, org_id, direction, party_type, party_id, party_name, invoice_id, purchase_id, amount, mode, ref_no, paid_date, notes, created_by)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
@@ -84,8 +84,8 @@ export async function POST(req: Request) {
         paidDate,
         b.notes || null,
         ctx.auth.user.id,
-      );
-      postPayment({
+      ));
+      (await postPayment({
         id: paymentId,
         org_id: ctx.orgId,
         direction,
@@ -98,26 +98,26 @@ export async function POST(req: Request) {
         ref_no: b.ref_no || null,
         paid_date: paidDate,
         created_by: ctx.auth.user.id,
-      });
+      }));
       if (invoiceId) {
-        const inv = db.prepare('SELECT amount_paid, total FROM invoices WHERE id = ? AND org_id = ?')
-          .get(invoiceId, ctx.orgId) as { amount_paid: number; total: number };
+        const inv = (await db.prepare('SELECT amount_paid, total FROM invoices WHERE id = ? AND org_id = ?')
+          .get(invoiceId, ctx.orgId)) as { amount_paid: number; total: number };
         const newPaid = round2(inv.amount_paid + amount);
         const nextStatus = newPaid >= inv.total - 0.01 ? 'PAID' : 'PARTIAL';
-        db.prepare("UPDATE invoices SET amount_paid = ?, status = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?")
-          .run(newPaid, nextStatus, invoiceId, ctx.orgId);
+        (await db.prepare("UPDATE invoices SET amount_paid = ?, status = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?")
+          .run(newPaid, nextStatus, invoiceId, ctx.orgId));
       }
       if (purchaseId) {
-        const pur = db.prepare('SELECT amount_paid, total FROM purchases WHERE id = ?').get(purchaseId) as {
+        const pur = (await db.prepare('SELECT amount_paid, total FROM purchases WHERE id = ?').get(purchaseId)) as {
           amount_paid: number;
           total: number;
         };
         const newPaid = round2(pur.amount_paid + amount);
-        db.prepare('UPDATE purchases SET amount_paid = ?, status = ? WHERE id = ?').run(
+        (await db.prepare('UPDATE purchases SET amount_paid = ?, status = ? WHERE id = ?').run(
           newPaid,
           newPaid >= pur.total - 0.01 ? 'PAID' : 'RECEIVED',
           purchaseId,
-        );
+        ));
       }
       void appliedAmount;
     });
@@ -125,6 +125,6 @@ export async function POST(req: Request) {
     return err((e as Error).message, 422);
   }
 
-  writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: direction === 'IN' ? 'PAYMENT_RECEIVED' : 'PAYMENT_MADE', entity: 'payment', entityId: paymentId, details: { amount, party: linkedPartyName } });
+  (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: direction === 'IN' ? 'PAYMENT_RECEIVED' : 'PAYMENT_MADE', entity: 'payment', entityId: paymentId, details: { amount, party: linkedPartyName } }));
   return json({ id: paymentId }, 201);
 }
