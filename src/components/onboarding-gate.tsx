@@ -18,7 +18,8 @@ export function OnboardingGate({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const needsOnboarding = isOwner && !done && pathname !== '/onboarding';
+  const inAdminArea = pathname.startsWith('/admin');
+  const needsOnboarding = !inAdminArea && isOwner && !done && pathname !== '/onboarding';
 
   useEffect(() => {
     if (needsOnboarding) router.replace('/onboarding');

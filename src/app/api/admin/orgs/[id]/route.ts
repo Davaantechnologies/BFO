@@ -13,10 +13,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (!org) return err('Workspace not found', 404);
   const members = (await db
     .prepare(
-      `SELECT m.role, m.status AS membership_status, m.joined_at,
+      `SELECT m.role, m.status AS membership_status, m.created_at AS joined_at,
               u.id, u.name, u.email, u.type, u.title, u.status, u.is_superadmin
        FROM memberships m JOIN users u ON u.id = m.user_id
-       WHERE m.org_id = ? ORDER BY m.joined_at`,
+       WHERE m.org_id = ? ORDER BY m.created_at`,
     )
     .all(id)) as Array<Record<string, unknown>>;
   const invoices = (await db

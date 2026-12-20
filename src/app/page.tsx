@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { getAuth } from '@/lib/auth';
+import { getAuth, isSuperadmin } from '@/lib/auth';
 import { FAQS } from '@/lib/pricing';
 import { PricingSection } from '@/components/pricing-section';
 import { InvoiceShowcase } from '@/components/invoice-showcase';
@@ -11,7 +11,7 @@ import {
 
 export default async function LandingPage() {
   const auth = await getAuth();
-  if (auth) redirect('/dashboard');
+  if (auth) redirect(isSuperadmin(auth) ? '/admin' : '/dashboard');
 
   const features = [
     { icon: ReceiptText, title: 'Smart billing & GST invoicing', body: 'CGST/SGST/IGST computed automatically from place of supply. Draft, send, collect — with print-ready tax invoices.' },

@@ -16,12 +16,13 @@ export interface NotifyInput {
   userId?: string | null;
 }
 
-/** Best-effort insert; swallows duplicates (dedupe_key) and errors. */
+/** Best-effort insert; dedupe is an upsert (no duplicate-key errors), other errors swallowed. */
 export async function notify(input: NotifyInput): Promise<void>{
   try {
     (await db.prepare(
       `INSERT INTO notifications (id, org_id, user_id, type, title, body, link, dedupe_key)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (org_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
     ).run(
       `ntf_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`,
       input.orgId,
