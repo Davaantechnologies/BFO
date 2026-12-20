@@ -61,9 +61,17 @@ export function ipRequestOverLimit(req: Request, keyPrefix: string, limit: numbe
   return 0;
 }
 
-/** First X-Forwarded-For entry (set by the hosting router), else 'unknown'. */
+/** Prefer the hosting proxy's single client-IP header; never trust the left-most
+ * X-Forwarded-For entry, which may be supplied by the caller. When only XFF is
+ * available, use the right-most value appended by the trusted ingress proxy.
+ */
 export function clientIp(req: Request): string {
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp.slice(0, 64);
   const xff = req.headers.get('x-forwarded-for');
-  if (xff) return xff.split(',')[0].trim().slice(0, 64) || 'unknown';
+  if (xff) {
+    const chain = xff.split(',').map((x) => x.trim()).filter(Boolean);
+    return chain.at(-1)?.slice(0, 64) || 'unknown';
+  }
   return 'unknown';
 }
