@@ -1,11 +1,14 @@
-import { db } from '@/lib/db';
-import { json, err } from '@/lib/api';
-import { guardAdmin } from '@/lib/admin';
+import { db, tx } from '@/lib/db';
+import { json, err, readJson } from '@/lib/api';
+import { guardAdmin, canPlatform } from '@/lib/admin';
+import { newId } from '@/lib/crypto';
+import { normalizePlan } from '@/lib/plans';
+import { ensureAccounts } from '@/lib/accounting';
+import { writeAudit } from '@/lib/audit';
 
 /**
- * GET /api/admin/orgs?q=&status= — every client workspace with members,
- * invoice activity and trial state. The core "all client credentials/data
- * visible cross-tenant" view for the superadmin.
+ * GET /api/admin/orgs?q=&status= — every tenant with operational rollups.
+ * POST /api/admin/orgs — create a tenant for an existing active BFO account.
  */
 export async function GET(req: Request) {
   const g = await guardAdmin(req);
@@ -34,9 +37,62 @@ export async function GET(req: Request) {
   const filtered = orgs.filter((o) => {
     if (status && String(o.status) !== status) return false;
     if (!q) return true;
-    return [o.name, o.legal_name, o.email, o.id]
-      .filter(Boolean)
-      .some((v) => String(v).toLowerCase().includes(q));
+    return [o.name, o.legal_name, o.email, o.id].filter(Boolean).some((v) => String(v).toLowerCase().includes(q));
   });
   return json({ orgs: filtered });
+}
+
+export async function POST(req: Request) {
+  const g = await guardAdmin(req);
+  if (g instanceof Response) return g;
+  if (!canPlatform(g.auth, 'write')) return err('Administrator role required to create tenants', 403);
+
+  const body = await readJson(req);
+  const name = String(body.name || '').trim().slice(0, 120);
+  const ownerEmail = String(body.ownerEmail || '').trim().toLowerCase();
+  const requestedPlan = String(body.plan || 'GO').toUpperCase();
+  const plan = normalizePlan(requestedPlan);
+  const trialDays = Number(body.trialDays ?? 30);
+
+  if (name.length < 2) return err('Workspace name must contain at least 2 characters', 422);
+  if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(ownerEmail)) return err('Enter a valid owner email address', 422);
+  if (!plan || !['GO', 'PLUS', 'PRO'].includes(requestedPlan)) return err('Plan must be GO, PLUS or PRO', 422);
+  if (!Number.isInteger(trialDays) || trialDays < 0 || trialDays > 365) return err('Trial days must be between 0 and 365', 422);
+
+  const owner = (await db.prepare(`SELECT id, name, email, status FROM users WHERE lower(email) = ?`).get(ownerEmail)) as
+    | { id: string; name: string; email: string; status: string }
+    | undefined;
+  if (!owner) return err('No BFO account exists for that email. The owner must register first.', 404);
+  if (owner.status !== 'ACTIVE') return err('The selected owner account is suspended. Reactivate it first.', 422);
+
+  const orgId = newId('org');
+  const trialEnds = trialDays > 0 ? new Date(Date.now() + trialDays * 86400000).toISOString() : null;
+  try {
+    await tx(async () => {
+      const existing = await db.prepare(`SELECT status FROM memberships WHERE org_id = ? AND user_id = ?`).get(orgId, owner.id);
+      if (existing?.status === 'ACTIVE') throw new Error('Owner is already a member of this workspace');
+      await db.prepare(
+        `INSERT INTO organizations (id, name, legal_name, email, plan, status, trial_ends_at)
+         VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?)`,
+      ).run(orgId, name, name, owner.email, plan, trialEnds);
+      await db.prepare(`INSERT INTO memberships (id, user_id, org_id, role, status) VALUES (?, ?, ?, 'OWNER', 'ACTIVE')`)
+        .run(newId('mem'), owner.id, orgId);
+      await ensureAccounts(orgId);
+      await db.prepare(`INSERT INTO warehouses (id, org_id, name, location, is_default) VALUES (?, ?, 'Main Warehouse', 'Default', 1)`)
+        .run(newId('wh'), orgId);
+    });
+  } catch (e) {
+    return err((e as Error).message || 'Could not create workspace', 422);
+  }
+
+  await writeAudit({
+    orgId,
+    userId: g.auth.user.id,
+    userName: g.auth.user.name,
+    action: 'WORKSPACE_CREATED_BY_PLATFORM',
+    entity: 'organization',
+    entityId: orgId,
+    details: { name, owner: owner.email, plan, trialDays },
+  });
+  return json({ ok: true, orgId, name, owner: owner.email, plan, trialEnds }, 201);
 }
