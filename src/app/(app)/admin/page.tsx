@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Building2, CalendarDays,
-  CircleDollarSign, Clock3, RefreshCw, ShieldCheck, Sparkles, Users, Wallet,
+  CircleDollarSign, Clock3, RefreshCw, ShieldCheck, Users, Wallet,
 } from 'lucide-react';
 import { PageHeader, Card, StatCard, Badge, Spinner, ErrorNote } from '@/components/ui';
 import { BarChart, Donut, ProgressBar } from '@/components/charts';

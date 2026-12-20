@@ -6,8 +6,8 @@ import { useParams } from 'next/navigation';
 import { PageHeader, Card, Badge, Field, Spinner, ErrorNote } from '@/components/ui';
 import { useToast } from '@/components/toast';
 import {
-  ArrowLeft, CalendarPlus, PauseCircle, PlayCircle, Plus, ShieldCheck, Trash2,
-  Users, Wallet, Package, ReceiptText,
+  Activity, ArrowLeft, CalendarPlus, PauseCircle, PlayCircle, Plus, ShieldCheck, Trash2,
+  Users, ReceiptText,
 } from 'lucide-react';
 
 type Detail = {
