@@ -150,7 +150,7 @@ export default function AdminBillingPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Billing & trials"
+        title="Platform · Billing & trials"
         subtitle="Plans, trial status and customer invoice collections across every BFO workspace."
         actions={
           <button type="button" className="btn-secondary btn-sm h-9" onClick={() => void load()} disabled={refreshing}>
