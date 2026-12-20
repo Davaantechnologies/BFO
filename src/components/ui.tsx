@@ -102,20 +102,34 @@ export function StatCard({
   const toneCls = {
     default: 'text-ink-900',
     green: 'text-[#16835d]',
-    red: 'text-[#e5484d]',
+    red: 'text-[#d92d20]',
     amber: 'text-[#b54708]',
-    brand: 'text-brand-600',
+    brand: 'text-brand-700',
+  }[tone];
+  const iconTone = {
+    default: 'bg-ink-50 text-ink-600 ring-ink-200',
+    green: 'bg-emerald-50 text-emerald-700 ring-emerald-100',
+    red: 'bg-rose-50 text-rose-700 ring-rose-100',
+    amber: 'bg-amber-50 text-amber-700 ring-amber-100',
+    brand: 'bg-brand-50 text-brand-700 ring-brand-100',
+  }[tone];
+  const accent = {
+    default: 'before:bg-ink-200',
+    green: 'before:bg-emerald-500',
+    red: 'before:bg-rose-500',
+    amber: 'before:bg-amber-500',
+    brand: 'before:bg-brand-500',
   }[tone];
   return (
-    <Card className="p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-500">{label}</p>
-          <p className={`mt-1.5 text-xl sm:text-2xl font-bold tabular-nums truncate ${toneCls}`}>{value}</p>
-          {sub ? <p className="mt-1 text-xs text-ink-500">{sub}</p> : null}
+    <Card className={`relative overflow-hidden p-4 shadow-card transition-shadow hover:shadow-md before:absolute before:inset-x-0 before:top-0 before:h-1 ${accent} sm:p-5`}>
+      <div className="flex min-h-[92px] items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-500">{label}</p>
+          <p className={`mt-2 break-words text-xl font-bold leading-tight tracking-tight tabular-nums sm:text-2xl ${toneCls}`}>{value}</p>
+          {sub ? <p className="mt-1.5 min-h-[2rem] text-xs leading-relaxed text-ink-500">{sub}</p> : null}
         </div>
         {icon ? (
-          <div className="rounded-lg bg-ink-50 p-2 text-ink-500 shrink-0">{icon}</div>
+          <div className={`shrink-0 rounded-xl p-2.5 ring-1 ring-inset ${iconTone}`}>{icon}</div>
         ) : null}
       </div>
     </Card>
