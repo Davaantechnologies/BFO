@@ -61,6 +61,7 @@ export async function destroySession(): Promise<void> {
     await signOutSupabaseToken(token);
     try {
       const jar = await cookies();
+      jar.delete(COOKIE);
       jar.delete('bfo_org');
     } catch {
       // Cookie store unavailable.
