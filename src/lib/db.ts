@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Pool, types as pgTypes, type PoolClient } from 'pg';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { getRequestJwtClaims } from './supabase-auth';
 
 /**
  * Data layer — PostgreSQL only (Supabase).
@@ -231,6 +232,7 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
     return await txStore.run(handle, async () => {
       try {
         await client.query('BEGIN');
+        await setRlsJwtContext(client);
       } catch (e) {
         throw dbErr(e);
       }
@@ -260,12 +262,36 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
 // Unified execution
 // ---------------------------------------------------------------------------
 
+async function setRlsJwtContext(client: PoolClient): Promise<void> {
+  if (process.env.BFO_AUTH_PROVIDER !== 'supabase') {
+    await client.query("SELECT set_config('request.jwt.claims', '{}', true)");
+    await client.query("SELECT set_config('request.jwt.claim.sub', '', true)");
+    return;
+  }
+  const claims = await getRequestJwtClaims();
+  const payload = JSON.stringify(claims ?? {});
+  await client.query("SELECT set_config('request.jwt.claims', $1, true)", [payload]);
+  await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [claims?.sub ?? '']);
+}
+
 async function execute(sql: string, args: unknown[], kind: 'get' | 'all' | 'run'): Promise<any> {
   try {
     const inTx = txStore.getStore();
     if (inTx) return await inTx.query(sql, args, kind);
     await ensurePgSchema();
-    return await pgRun(requirePool(), sql, args, kind);
+    const client = await requirePool().connect();
+    try {
+      await client.query('BEGIN');
+      await setRlsJwtContext(client);
+      const result = await pgRun(client, sql, args, kind);
+      await client.query('COMMIT');
+      return result;
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch { /* connection already broken */ }
+      throw e;
+    } finally {
+      client.release();
+    }
   } catch (e) {
     throw dbErr(e);
   }
@@ -276,9 +302,33 @@ async function execSql(sql: string): Promise<void> {
     const inTx = txStore.getStore();
     if (inTx) return await inTx.exec(sql);
     await ensurePgSchema();
-    await requirePool().query(sql);
+    const client = await requirePool().connect();
+    try {
+      await client.query('BEGIN');
+      await setRlsJwtContext(client);
+      await client.query(sql);
+      await client.query('COMMIT');
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch { /* connection already broken */ }
+      throw e;
+    } finally {
+      client.release();
+    }
   } catch (e) {
     throw dbErr(e);
+  }
+}
+
+/** Production app processes may only connect as the least-privilege RLS role. */
+export async function assertRuntimeDatabaseRole(): Promise<void> {
+  if (process.env.NODE_ENV !== 'production') return;
+  const result = await requirePool().query(
+    `SELECT current_user AS role_name, r.rolsuper, r.rolbypassrls
+     FROM pg_roles r WHERE r.rolname = current_user`,
+  );
+  const role = result.rows[0] as { role_name?: string; rolsuper?: boolean; rolbypassrls?: boolean } | undefined;
+  if (!role || role.role_name !== 'bfo_app' || role.rolsuper || role.rolbypassrls) {
+    throw new Error('BFO production database must connect as the non-privileged bfo_app role with RLS enforced');
   }
 }
 
