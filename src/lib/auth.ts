@@ -89,6 +89,7 @@ export async function getSessionToken(): Promise<string | null> {
 
 /** Resolve the current auth context (user + memberships), or null. */
 export async function getAuth(): Promise<AuthContext | null> {
+  let verifiedAuthEmail: string | null = null;
   let row:
     | {
         id: string;
@@ -106,6 +107,7 @@ export async function getAuth(): Promise<AuthContext | null> {
   if (process.env.BFO_AUTH_PROVIDER === 'supabase') {
     const identity = await getRequestSupabaseIdentity();
     if (!identity) return null;
+    verifiedAuthEmail = identity.email.toLowerCase();
     row = (await db
       .prepare(
         `SELECT u.id, u.name, u.email, u.type, u.title, u.is_superadmin, u.platform_role, u.status
@@ -125,6 +127,7 @@ export async function getAuth(): Promise<AuthContext | null> {
   }
 
   if (!row) return null;
+  if (verifiedAuthEmail && row.email.toLowerCase() !== verifiedAuthEmail) return null;
   if (row.status === 'SUSPENDED') return null;
   if (row.expires_at && row.expires_at < new Date().toISOString()) {
     const token = await getSessionToken();
@@ -191,6 +194,9 @@ export function roleFor(auth: AuthContext, orgId: string): Role | null {
  */
 export function isSuperadmin(auth: { user: { email: string; is_superadmin?: number } }): boolean {
   if (auth.user.is_superadmin === 1) return true;
+  // Supabase Auth mode treats the database mapping as the only authority.
+  // The legacy environment email allowlist is disabled during the migration.
+  if (process.env.BFO_AUTH_PROVIDER === 'supabase') return false;
   const envList = (process.env.BFO_SUPERADMIN_EMAILS || '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
