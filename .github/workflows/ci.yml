@@ -44,6 +44,8 @@ jobs:
         run: npm test
       - name: Apply database schema
         run: npm run db:migrate
+      - name: Tenant RLS regression
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls_tenant_isolation.sql
       - name: Production build
         run: npm run build
 
@@ -67,6 +69,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/bfo_smoke
       BFO_ALLOW_DESTRUCTIVE_SEED: "true"
+      BFO_ALLOW_LEGACY_AUTH_FOR_CI: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
