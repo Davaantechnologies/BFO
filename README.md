@@ -49,7 +49,7 @@ These are development-only credentials. Do not expose demo accounts or demo data
 npm run dev          # local development server (requires DATABASE_URL)
 npm run typecheck    # TypeScript check
 npm test             # core unit tests
-npm run build        # production build
+npm run build        # production build (DATABASE_URL required — Postgres-only)
 npm run db:migrate   # apply supabase/schema.sql (idempotent)
 npm run db:seed      # seed an empty local database
 npm run db:reset     # destructive local demo reset (needs BFO_ALLOW_DESTRUCTIVE_SEED=true)

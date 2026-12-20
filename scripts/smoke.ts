@@ -346,8 +346,16 @@ async function main() {
   t('GO staff seat limit → 402', seat.status === 402 && seat.json?.code === 'PLAN_LIMIT', `${seat.status} ${seat.json?.code || ''}`);
   const planPlus = await owner.req('PATCH', '/api/settings', { plan: 'PLUS' });
   t('switch plan → PLUS', planPlus.status === 200 && planPlus.json?.plan?.label === 'Plus');
+  // Count-aware so repeated runs stay deterministic: create while below the
+  // PLUS cap of3, otherwise assert the cap itself enforces (402 PLAN_LIMIT).
+  const whList = await owner.req('GET', '/api/warehouses');
+  const whCount = (whList.json?.warehouses ?? whList.json ?? []).length;
   const wh2 = await owner.req('POST', '/api/warehouses', { name: `Smoke WH2 ${uniq()}` });
-  t('PLUS warehouse allowed', wh2.status === 201, String(wh2.status));
+  t(
+    'PLUS warehouse rule (allow below cap / cap enforced)',
+    whCount < 3 ? wh2.status === 201 : wh2.status === 402 && wh2.json?.code === 'PLAN_LIMIT',
+    `count=${whCount} status=${wh2.status}`,
+  );
 
   // ===== team invite (after plan restored) =====
   const invite = await owner.req('POST', '/api/team', { email: `${uniq()}@example.com`, role: 'STAFF' });
@@ -375,8 +383,17 @@ async function main() {
   t('admin overview (owner is superadmin)', adminOverview.status === 200 && typeof adminOverview.json?.orgs?.total === 'number', String(adminOverview.status));
   const adminOrgs = await owner.req('GET', '/api/admin/orgs');
   t('admin orgs lists workspaces', adminOrgs.status === 200 && (adminOrgs.json?.orgs || []).length > 0, String(adminOrgs.json?.orgs?.length));
+  const firstOrgId = String(adminOrgs.json?.orgs?.[0]?.id || '');
+  const orgDetail = await owner.req('GET', `/api/admin/orgs/${firstOrgId}`);
+  t(
+    'admin org detail loads members (joined_at fix)',
+    orgDetail.status === 200 && Array.isArray(orgDetail.json?.members) && orgDetail.json.members.length > 0,
+    `${orgDetail.status} members=${orgDetail.json?.members?.length}`,
+  );
   const adminUsers = await owner.req('GET', '/api/admin/users');
   t('admin users lists accounts', adminUsers.status === 200 && (adminUsers.json?.users || []).length > 0, String(adminUsers.json?.users?.length));
+  const adminReLogin = await new Client().req('POST', '/api/auth/login', { email: 'owner@demo.com', password: 'demo123' });
+  t('login response flags superadmin', adminReLogin.json?.superadmin === true, String(adminReLogin.json?.superadmin));
   const staffAdmin = await staff.req('GET', '/api/admin/overview');
   t('non-superadmin blocked from admin API (403)', staffAdmin.status === 403, String(staffAdmin.status));
 

@@ -32,7 +32,7 @@ export function LoginForm({ demoEnabled }: { demoEnabled: boolean }) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Login failed');
-      router.push('/dashboard');
+      router.push(data.superadmin ? '/admin' : '/dashboard');
       router.refresh();
     } catch (err) {
       setError((err as Error).message);
