@@ -50,9 +50,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const email = String(body.email || '').trim().toLowerCase();
   let name = String(body.name || '').trim().slice(0, 80);
   const role = String(body.role || 'STAFF').toUpperCase();
-  if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) return err('Enter a valid account email address', 422);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err('Enter a valid account email address', 422);
   if (!MEMBER_ROLES.includes(role)) return err('Role must be OWNER, MANAGER, STAFF or ACCOUNTANT', 422);
-  if (!name) name = email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\\b\\w/g, (c) => c.toUpperCase());
+  if (!name) name = email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
   const existingUser = await db.prepare(`SELECT id, name, email, status FROM users WHERE lower(email) = ?`).get(email) as
     | { id: string; name: string; email: string; status: string }

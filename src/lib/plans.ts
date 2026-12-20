@@ -90,7 +90,7 @@ export async function bumpOcrUsage(orgId: string): Promise<void>{
 
 export async function staffSeatUsage(orgId: string): Promise<{ used: number; limit: number }> {
   const used = (
-    (await db.prepare('SELECT COUNT(*) c FROM memberships WHERE org_id = ? AND status = 'ACTIVE'').get(orgId)) as { c: number }
+    (await db.prepare("SELECT COUNT(*) c FROM memberships WHERE org_id = ? AND status = 'ACTIVE'").get(orgId)) as { c: number }
   ).c;
   return { used, limit: (await planOf(orgId)).staffSeats };
 }
