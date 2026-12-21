@@ -144,3 +144,24 @@ The GitHub Actions restore rehearsal tests a disposable CI Postgres database onl
 - [ ] CI verify, smoke and backup/restore rehearsal all pass for the exact PR commit.
 
 **Do not merge/deploy to production until every box is checked.**
+
+## Password recovery (Supabase Auth)
+
+BFO's password recovery uses Supabase Auth email recovery while keeping the application session in HttpOnly cookies.
+
+Before enabling the feature in production:
+
+1. In Supabase **Authentication → URL Configuration**, set the Site URL to the canonical BFO production origin.
+2. Add the exact redirect URL `https://bfo-davan-prod.vercel.app/reset-password` to **Additional Redirect URLs**. Add the preview/staging URL only when it is intentionally used for testing.
+3. Keep the Supabase **Reset Password** email template using Supabase's confirmation URL (the default `{{ .ConfirmationURL }}` template is supported). Do not replace it with a client-supplied redirect.
+4. Configure production SMTP in Supabase Auth before launch. The built-in email service has low rate limits and is intended for testing.
+5. Keep `BFO_APP_ORIGIN=https://bfo-davan-prod.vercel.app` set for Production. The recovery endpoint constructs its redirect from this fixed origin; callers cannot supply an external redirect URL.
+
+The flow is:
+- `POST /api/auth/password-reset/request` asks Supabase to send a recovery email. The response is intentionally generic to avoid account enumeration.
+- The user opens the single-use Supabase recovery link, which returns to `/reset-password` with the recovery session in the URL fragment.
+- The page immediately removes the fragment from browser history and exchanges the recovery tokens with `POST /api/auth/password-reset/session`. BFO validates the access token with Supabase, rotates/validates the refresh token, and stores the resulting credentials in HttpOnly cookies with a 15-minute recovery marker.
+- `POST /api/auth/password-reset/complete` only updates the password when the verified Supabase user matches that short-lived recovery marker. It ends the recovery session after success; the user signs in again with the new password.
+
+The feature does not use the PostgreSQL `bfo_app` password, does not expose Supabase secrets to the browser, and does not use an Admin/service-role key.
+
