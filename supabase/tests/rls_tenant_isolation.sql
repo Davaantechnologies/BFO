@@ -111,7 +111,7 @@ BEGIN
     RAISE EXCEPTION 'Cross-tenant invoice-item INSERT succeeded';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-END $;
+END $$;
 
 -- A manager may manage ordinary team access but cannot promote themselves or
 -- another member to OWNER, even if they can manage day-to-day membership.
@@ -131,5 +131,5 @@ BEGIN
     RAISE EXCEPTION 'Manager assigned OWNER to another user';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-END $;
+END $$;
 ROLLBACK;
