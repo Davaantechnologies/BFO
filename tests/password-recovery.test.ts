@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+
+const mutableEnv = process.env as unknown as Record<string, string | undefined>;
 import {
   isValidRecoveryPassword,
   normalizeRecoveryEmail,
@@ -25,28 +27,28 @@ test('builds a fixed reset path from the configured application origin', () => {
   const previous = process.env.BFO_APP_ORIGIN;
   const previousNodeEnv = process.env.NODE_ENV;
   process.env.BFO_APP_ORIGIN = 'https://bfo.example';
-  process.env.NODE_ENV = 'production';
+  mutableEnv.NODE_ENV = 'production';
   try {
     assert.equal(passwordRecoveryRedirectUrl('https://internal.example/api/auth/password-reset/request'), 'https://bfo.example/reset-password');
   } finally {
     if (previous === undefined) delete process.env.BFO_APP_ORIGIN;
     else process.env.BFO_APP_ORIGIN = previous;
-    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousNodeEnv === undefined) delete mutableEnv.NODE_ENV;
+    else mutableEnv.NODE_ENV = previousNodeEnv;
   }
 });
 
 test('rejects unsafe configured recovery redirects', () => {
   const previous = process.env.BFO_APP_ORIGIN;
   const previousNodeEnv = process.env.NODE_ENV;
-  process.env.NODE_ENV = 'production';
+  mutableEnv.NODE_ENV = 'production';
   process.env.BFO_APP_ORIGIN = 'http://bfo.example';
   try {
     assert.throws(() => passwordRecoveryRedirectUrl('https://internal.example/api/auth/password-reset/request'));
   } finally {
     if (previous === undefined) delete process.env.BFO_APP_ORIGIN;
     else process.env.BFO_APP_ORIGIN = previous;
-    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousNodeEnv === undefined) delete mutableEnv.NODE_ENV;
+    else mutableEnv.NODE_ENV = previousNodeEnv;
   }
 });
