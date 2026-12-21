@@ -156,9 +156,16 @@ export function LoginForm({ demoEnabled, inviteOnly = false }: { demoEnabled: bo
           ) : null}
 
           {inviteOnly ? (
-            <p className="mt-6 text-center text-sm text-ink-500">
-              BFO access is invitation-only during the secured launch. Use the account invited by the platform administrator.
-            </p>
+            <>
+              <div className="mt-4 text-center">
+                <Link href="/forgot-password" className="text-sm font-semibold text-brand-700 hover:underline">
+                  Forgot password?
+                </Link>
+              </div>
+              <p className="mt-6 text-center text-sm text-ink-500">
+                BFO access is invitation-only during the secured launch. Use the account invited by the platform administrator.
+              </p>
+            </>
           ) : (
             <p className="mt-6 text-center text-sm text-ink-500">
               New business?{' '}
