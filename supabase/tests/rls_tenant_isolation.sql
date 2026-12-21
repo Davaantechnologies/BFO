@@ -118,7 +118,7 @@ END $$;
 SELECT set_config('request.jwt.claim.sub','55555555-5555-4555-8555-555555555555',true);
 SELECT set_config('request.jwt.claims',
   '{"sub":"55555555-5555-4555-8555-555555555555","role":"authenticated","aud":"authenticated"}',true);
-DO $
+DO $$
 DECLARE changed integer;
 BEGIN
   UPDATE public.memberships SET role='OWNER' WHERE id='rlsprobe_manager_mem';
