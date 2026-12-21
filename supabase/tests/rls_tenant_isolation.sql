@@ -7,11 +7,13 @@ GRANT bfo_app_rls_probe TO CURRENT_USER;
 
 INSERT INTO auth.users (id) VALUES
  ('33333333-3333-4333-8333-333333333333'),
- ('44444444-4444-4444-8444-444444444444');
+ ('44444444-4444-4444-8444-444444444444'),
+ ('55555555-5555-4555-8555-555555555555');
 INSERT INTO public.users (id,name,email,password_hash,type,is_superadmin,status,platform_role,auth_user_id)
 VALUES
  ('rlsprobe_child_a','Child Probe A','rls-probe-child-a@invalid.local','not-a-login','BUSINESS',0,'ACTIVE',NULL,'33333333-3333-4333-8333-333333333333'),
- ('rlsprobe_child_b','Child Probe B','rls-probe-child-b@invalid.local','not-a-login','BUSINESS',0,'ACTIVE',NULL,'44444444-4444-4444-8444-444444444444');
+ ('rlsprobe_child_b','Child Probe B','rls-probe-child-b@invalid.local','not-a-login','BUSINESS',0,'ACTIVE',NULL,'44444444-4444-4444-8444-444444444444'),
+ ('rlsprobe_manager','Manager Probe','rls-probe-manager@invalid.local','not-a-login','BUSINESS',0,'ACTIVE',NULL,'55555555-5555-4555-8555-555555555555');
 INSERT INTO public.organizations (id,name,state_code,state_name,created_by_user_id)
 VALUES
  ('rlsprobe_child_org_a','Child Org A','27','Maharashtra','rlsprobe_child_a'),
@@ -19,10 +21,14 @@ VALUES
 INSERT INTO public.memberships (id,user_id,org_id,role,status)
 VALUES
  ('rlsprobe_child_mem_a','rlsprobe_child_a','rlsprobe_child_org_a','OWNER','ACTIVE'),
- ('rlsprobe_child_mem_b','rlsprobe_child_b','rlsprobe_child_org_b','OWNER','ACTIVE');
+ ('rlsprobe_child_mem_b','rlsprobe_child_b','rlsprobe_child_org_b','OWNER','ACTIVE'),
+ ('rlsprobe_manager_mem','rlsprobe_manager','rlsprobe_child_org_a','MANAGER','ACTIVE');
 INSERT INTO public.customers (id,org_id,name)
 VALUES ('rlsprobe_customer_a','rlsprobe_child_org_a','Tenant A'),
        ('rlsprobe_customer_b','rlsprobe_child_org_b','Tenant B');
+INSERT INTO public.products (id,org_id,sku,name)
+VALUES ('rlsprobe_product_a','rlsprobe_child_org_a','A-1','Tenant A Product'),
+       ('rlsprobe_product_b','rlsprobe_child_org_b','B-1','Tenant B Product');
 INSERT INTO public.invoices (id,org_id,number,customer_name,issue_date)
 VALUES
  ('rlsprobe_inv_a','rlsprobe_child_org_a','RLS-A-1','A Customer','2026-12-21'),
@@ -72,6 +78,26 @@ BEGIN
   UPDATE public.journal_lines SET debit=999 WHERE id='rlsprobe_line_b';
   GET DIAGNOSTICS changed=ROW_COUNT;
   IF changed<>0 THEN RAISE EXCEPTION 'Cross-tenant journal line UPDATE succeeded'; END IF;
+  DELETE FROM public.customers WHERE id='rlsprobe_customer_b';
+  GET DIAGNOSTICS changed=ROW_COUNT;
+  IF changed<>0 THEN RAISE EXCEPTION 'Cross-tenant customer DELETE succeeded'; END IF;
+
+  BEGIN
+    INSERT INTO public.invoice_items(id,invoice_id,product_id,description,qty,unit_price)
+    VALUES('rlsprobe_bad_product_item','rlsprobe_inv_a','rlsprobe_product_b','Wrong tenant product',1,1);
+    RAISE EXCEPTION 'Cross-tenant product reference in invoice item succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.invoice_items SET invoice_id='rlsprobe_inv_b' WHERE id='rlsprobe_item_a';
+    RAISE EXCEPTION 'Cross-tenant invoice reassignment succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.journal_lines SET account_id='rlsprobe_account_b' WHERE id='rlsprobe_line_a';
+    RAISE EXCEPTION 'Cross-tenant journal account reassignment succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
 
   BEGIN
     INSERT INTO public.customers(id,org_id,name)
@@ -85,5 +111,25 @@ BEGIN
     RAISE EXCEPTION 'Cross-tenant invoice-item INSERT succeeded';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-END $$;
+END $;
+
+-- A manager may manage ordinary team access but cannot promote themselves or
+-- another member to OWNER, even if they can manage day-to-day membership.
+SELECT set_config('request.jwt.claim.sub','55555555-5555-4555-8555-555555555555',true);
+SELECT set_config('request.jwt.claims',
+  '{"sub":"55555555-5555-4555-8555-555555555555","role":"authenticated","aud":"authenticated"}',true);
+DO $
+DECLARE changed integer;
+BEGIN
+  UPDATE public.memberships SET role='OWNER' WHERE id='rlsprobe_manager_mem';
+  GET DIAGNOSTICS changed=ROW_COUNT;
+  IF changed<>0 THEN RAISE EXCEPTION 'Manager promoted their own membership to OWNER'; END IF;
+
+  BEGIN
+    INSERT INTO public.memberships(id,user_id,org_id,role,status)
+    VALUES('rlsprobe_escalate_owner','rlsprobe_child_b','rlsprobe_child_org_a','OWNER','ACTIVE');
+    RAISE EXCEPTION 'Manager assigned OWNER to another user';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $;
 ROLLBACK;
