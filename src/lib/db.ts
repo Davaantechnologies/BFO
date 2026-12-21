@@ -330,12 +330,30 @@ export async function assertRuntimeDatabaseRole(): Promise<void> {
     throw new Error('BFO production must verify the PostgreSQL TLS certificate (PG_SSL_REJECT_UNAUTHORIZED=true)');
   }
   const result = await requirePool().query(
-    `SELECT current_user AS role_name, r.rolsuper, r.rolbypassrls
+    `SELECT session_user AS session_role, current_user AS role_name,
+            r.rolcanlogin, r.rolinherit, r.rolsuper, r.rolbypassrls
      FROM pg_roles r WHERE r.rolname = current_user`,
   );
-  const role = result.rows[0] as { role_name?: string; rolsuper?: boolean; rolbypassrls?: boolean } | undefined;
-  if (!role || role.role_name !== 'bfo_app' || role.rolsuper || role.rolbypassrls) {
-    throw new Error('BFO production database must connect as the non-privileged bfo_app role with RLS enforced');
+  const role = result.rows[0] as {
+    session_role?: string;
+    role_name?: string;
+    rolcanlogin?: boolean;
+    rolinherit?: boolean;
+    rolsuper?: boolean;
+    rolbypassrls?: boolean;
+  } | undefined;
+  if (
+    !role ||
+    role.session_role !== 'bfo_app' ||
+    role.role_name !== 'bfo_app' ||
+    !role.rolcanlogin ||
+    role.rolinherit ||
+    role.rolsuper ||
+    role.rolbypassrls
+  ) {
+    throw new Error(
+      'BFO production DATABASE_URL must authenticate directly as bfo_app (LOGIN, NOINHERIT, NOSUPERUSER, NOBYPASSRLS)',
+    );
   }
 }
 
