@@ -513,7 +513,10 @@ async function main() {
   for (let i = 0; i < 6; i++) {
     const r = await fetch(`${BASE}/api/auth/login`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        origin: new URL(BASE).origin,
+      },
       body: JSON.stringify({ email: bfEmail, password: 'wrong-password-1' }),
     });
     bfStatus = r.status;
