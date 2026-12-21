@@ -58,7 +58,7 @@ Supabase initially reported 17 unindexed foreign keys. Migration `20261221004759
 - Supabase token refresh now clears cookies only on definitive invalid-token responses, preserves them through transient Auth failures, forwards rotated cookies to the current request and response, and sets private/no-store cache headers for authenticated requests.
 - Added unit tests for JWT-expiry parsing and refresh-window decisions, and included them in the package test script.
 
-**Validation caveat:** source changes were committed on the security branch, but npm tests, typecheck and production build have not been executed in a checked-out build environment during this run. CI must run before merge or deployment. Do not interpret a source commit as a passing build.
+**CI evidence (GitHub Actions run 50703446779):** dependency installation, TypeScript check, core unit tests, database schema application and tenant RLS regression have completed successfully. The production build was still running at the latest check. A second push-triggered verification run was also in progress. Treat the PR checks as incomplete until the production build and final workflow conclusion report success.
 
 ## 4. Remaining release blockers and exact operator actions
 
