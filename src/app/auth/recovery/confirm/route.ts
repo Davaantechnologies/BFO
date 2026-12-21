@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import { getSupabaseAuthConfig } from '@/lib/supabase-auth-constants';
 import { verifySupabaseAccessToken, setSupabaseSessionCookies } from '@/lib/supabase-auth';
 import { BFO_PASSWORD_RECOVERY_COOKIE, PASSWORD_RECOVERY_TTL_SECONDS } from '@/lib/password-recovery';
-import { clientIp, ipRequestOverLimit } from '@/lib/rate-limit';
+import { ipRequestOverLimit } from '@/lib/rate-limit';
 
 function resetRedirect(requestUrl: string, reason?: string): NextResponse {
   const destination = new URL('/reset-password', requestUrl);
