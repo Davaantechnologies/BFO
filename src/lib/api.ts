@@ -2,6 +2,7 @@ import { ipRequestOverLimit } from '@/lib/rate-limit';
 import { db } from './db';
 import { getAuth, resolveOrgId, roleFor, isSuperadmin, type AuthContext } from './auth';
 import { can, type Action, type Role } from './rbac';
+import { isSameOriginRequest } from './request-origin';
 
 const PRIVATE_API_HEADERS = {
   'Cache-Control': 'no-store, max-age=0',
@@ -32,44 +33,16 @@ export interface ReqCtx {
 }
 
 /**
- * Reject cross-origin writes. In production, state-changing browser requests
- * must carry an Origin header; do not infer the trusted host from
- * attacker-supplied Host / X-Forwarded-* request headers.
- *
- * BFO_APP_ORIGIN may pin the public origin when a reverse proxy is in use.
+ * Reject cross-origin state-changing requests. Browser writes require an
+ * Origin header in production; non-browser integration routes must implement
+ * their own signature/bearer authentication and should not rely on this guard.
  */
 export function assertSameOrigin(req: Request): Response | null {
-  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) return null;
-
-  if (req.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') {
-    return err('Cross-site requests are not allowed', 403);
+  if (isSameOriginRequest(req)) return null;
+  if (!req.headers.get('origin') && process.env.NODE_ENV === 'production') {
+    return err('Origin header is required for state-changing requests', 403);
   }
-
-  const origin = req.headers.get('origin');
-  if (!origin) {
-    return process.env.NODE_ENV === 'production'
-      ? err('Origin header is required for state-changing requests', 403)
-      : null;
-  }
-
-  try {
-    const parsedOrigin = new URL(origin);
-    if (!['https:', 'http:'].includes(parsedOrigin.protocol) || parsedOrigin.origin !== origin.replace(/\/$/, '')) {
-      return err('Invalid request origin', 403);
-    }
-
-    const configuredOrigin = process.env.BFO_APP_ORIGIN?.trim();
-    const expectedOrigin = configuredOrigin
-      ? new URL(configuredOrigin).origin
-      : new URL(req.url).origin;
-
-    if (parsedOrigin.origin !== expectedOrigin) {
-      return err('Request origin does not match this application', 403);
-    }
-  } catch {
-    return err('Invalid request origin', 403);
-  }
-  return null;
+  return err('Request origin does not match this application', 403);
 }
 
 /**
