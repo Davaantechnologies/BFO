@@ -3,12 +3,17 @@ import { db } from './db';
 import { getAuth, resolveOrgId, roleFor, isSuperadmin, type AuthContext } from './auth';
 import { can, type Action, type Role } from './rbac';
 
+const PRIVATE_API_HEADERS = {
+  'Cache-Control': 'no-store, max-age=0',
+  Pragma: 'no-cache',
+};
+
 export function json(data: unknown, status = 200): Response {
-  return Response.json(data, { status });
+  return Response.json(data, { status, headers: PRIVATE_API_HEADERS });
 }
 
 export function err(message: string, status = 400, extra?: Record<string, unknown>): Response {
-  return Response.json({ error: message, ...extra }, { status });
+  return Response.json({ error: message, ...extra }, { status, headers: PRIVATE_API_HEADERS });
 }
 
 export class HttpError extends Error {
@@ -27,9 +32,11 @@ export interface ReqCtx {
 }
 
 /**
- * Reject browser write requests that come from a different origin.
- * Non-browser clients that omit Origin remain usable; Fetch Metadata still
- * blocks requests explicitly marked as cross-site.
+ * Reject cross-origin writes. In production, state-changing browser requests
+ * must carry an Origin header; do not infer the trusted host from
+ * attacker-supplied Host / X-Forwarded-* request headers.
+ *
+ * BFO_APP_ORIGIN may pin the public origin when a reverse proxy is in use.
  */
 export function assertSameOrigin(req: Request): Response | null {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) return null;
@@ -39,19 +46,24 @@ export function assertSameOrigin(req: Request): Response | null {
   }
 
   const origin = req.headers.get('origin');
-  if (!origin) return null;
+  if (!origin) {
+    return process.env.NODE_ENV === 'production'
+      ? err('Origin header is required for state-changing requests', 403)
+      : null;
+  }
 
   try {
-    const requestUrl = new URL(req.url);
-    const proto = (req.headers.get('x-forwarded-proto') || requestUrl.protocol.replace(':', ''))
-      .split(',')[0]
-      .trim()
-      .replace(/:$/, '');
-    const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || requestUrl.host)
-      .split(',')[0]
-      .trim();
-    const expectedOrigin = new URL(proto + '://' + host).origin;
-    if (new URL(origin).origin !== expectedOrigin) {
+    const parsedOrigin = new URL(origin);
+    if (!['https:', 'http:'].includes(parsedOrigin.protocol) || parsedOrigin.origin !== origin.replace(/\/$/, '')) {
+      return err('Invalid request origin', 403);
+    }
+
+    const configuredOrigin = process.env.BFO_APP_ORIGIN?.trim();
+    const expectedOrigin = configuredOrigin
+      ? new URL(configuredOrigin).origin
+      : new URL(req.url).origin;
+
+    if (parsedOrigin.origin !== expectedOrigin) {
       return err('Request origin does not match this application', 403);
     }
   } catch {
