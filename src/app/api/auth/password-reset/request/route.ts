@@ -59,10 +59,10 @@ export async function POST(req: Request) {
     );
 
     // Do not disclose whether an account exists. Supabase normally returns a
-    // successful response for unknown addresses; provider errors are also
-    // intentionally kept generic to callers.
+    // successful response for unknown addresses. Provider failures use a
+    // generic service error rather than claiming that an email was sent.
     if (!response.ok) {
-      return json(GENERIC_RESPONSE);
+      return err('We could not process the reset request right now. Please try again later.', 503);
     }
     return json(GENERIC_RESPONSE);
   } catch {
