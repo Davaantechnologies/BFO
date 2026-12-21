@@ -46,13 +46,14 @@ The app must never connect as `postgres`, an owner role, or `service_role`.
    ALTER ROLE bfo_app WITH LOGIN PASSWORD '<GENERATE-AND-PASTE-SECRET-IN-PRIVILEGED-CONSOLE>';
    ```
 
-3. Store the runtime connection URI in the hosting provider's encrypted server-side secret store. For Vercel/serverless, use Supabase **Shared Pooler — Transaction mode** (port `6543`) with the custom runtime role username in the `bfo_app.<PROJECT_REF>` format shown in the Supabase Connect panel. Do not use the direct database endpoint for short-lived serverless traffic. For long-running persistent backends, use a direct connection or session-mode pooler as appropriate. Use TLS (`sslmode=require` or stronger) and set `PG_SSL_REJECT_UNAUTHORIZED=true`.
+3. Store the runtime connection URI in the hosting provider's encrypted server-side secret store. For Vercel/serverless, use Supabase **Shared Pooler — Transaction mode** (port `6543`) with the custom runtime role username in the `bfo_app.<PROJECT_REF>` format shown in the Supabase Connect panel. Do not use the direct database endpoint for short-lived serverless traffic. Use TLS (`sslmode=require` or stronger). Download the Supabase root CA from Database Settings → SSL Configuration and store its complete PEM contents in encrypted `PG_SSL_CA_CERT`.
 4. For serverless deployments, start with `PG_POOL_MAX=1` (the code defaults to 5 if unset) and increase only after measuring connection use. The DB adapter uses unnamed `pg` queries and explicit transactions; it does not rely on session-level state, so transaction-mode pooling is compatible with its RLS claim context.
 5. Set the server environment:
    - `BFO_AUTH_PROVIDER=supabase`
    - `BFO_DB_AUTO_MIGRATE=false`
    - `DATABASE_URL=<bfo_app TLS connection URI>`
    - `PG_SSL_REJECT_UNAUTHORIZED=true`
+   - `PG_SSL_CA_CERT=<Supabase root CA PEM contents; encrypted secret>
    - `NEXT_PUBLIC_SUPABASE_URL=<project URL>`
    - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key>`
    - `BFO_APP_ORIGIN=https://<exact production app origin>`
@@ -60,7 +61,7 @@ The app must never connect as `postgres`, an owner role, or `service_role`.
 7. Deploy to staging and confirm startup accepts the direct `bfo_app` connection. The startup check now requires `session_user=current_user=bfo_app`, `LOGIN`, `NOINHERIT`, `NOSUPERUSER` and `NOBYPASSRLS`.
 8. Prove pool isolation with alternating requests from two tenants on the same small connection pool. A request without a verified Supabase Auth identity must see no tenant rows.
 
-Do not enable `bfo_app` LOGIN until a real secret-management destination is configured. The live role is intentionally still `NOLOGIN`.
+Keep `bfo_app` as the app's restricted login only while its password is held in Vercel's encrypted secret store. It must remain `NOINHERIT NOSUPERUSER NOBYPASSRLS`; never grant owner, service-role or RLS-bypass privileges.
 
 ## 4. Security regression checks
 
