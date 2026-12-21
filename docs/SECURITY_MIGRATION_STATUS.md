@@ -25,6 +25,7 @@ The database was rechecked after the changes:
 |---|---:|
 | Public application tables | 26 |
 | RLS enabled | 26 |
+| RLS forced | 26 |
 | RLS disabled | 0 |
 | RLS policies | 98 |
 | Security Advisor findings | 0 security findings |
@@ -39,7 +40,7 @@ RLS uses server-verified `auth.uid()` mapping through `public.users.auth_user_id
 Private RLS helpers reside in the non-exposed `private` schema, use an empty search path, and have no EXECUTE grant to PUBLIC. `bfo_app` has explicit EXECUTE. This limits the use of SECURITY DEFINER functions to the intended private policy helpers.
 
 The Supabase project role checks show:
-- `bfo_app`: `rolsuper=false`, `rolbypassrls=false`, `rolcanlogin=false`.
+- `bfo_app`: `rolcanlogin=false`, `rolinherit=false`, `rolsuper=false`, `rolcreatedb=false`, `rolcreaterole=false`, `rolreplication=false`, `rolbypassrls=false`.
 - `postgres`: `rolbypassrls=true` and `rolcanlogin=true`; it must never be used by the application runtime.
 - `service_role`: `rolbypassrls=true`; it must never be exposed to the browser or used as the ordinary application connection.
 
@@ -127,12 +128,35 @@ A fresh audit was run against the live project after the latest branch commits:
 
 The `bfo_app` role remains `NOLOGIN`, `NOSUPERUSER`, and `NOBYPASSRLS`; it owns no public tables. It has table DML privileges only as filtered by its RLS policies, plus access to the private policy helpers. The production `postgres` role has `BYPASSRLS` and must not be used by the app. The Auth path is present in code, but no Auth identity has been provisioned and no existing BFO profile has been linked; therefore the Supabase Auth migration is not yet an operational cutover.
 
-An attempt to change the remaining `bfo_app` role attributes through the connected Supabase migration principal was rejected by PostgreSQL with insufficient role-alteration privilege. No role attributes or credentials were changed by that attempt. Keep the role `NOLOGIN` until a sufficiently privileged database owner provisions a strong password through an approved secret-management process. Do not work around this by using `postgres` or `service_role` as the app runtime.
+The first combined role-alteration statement was rejected because it included superuser-only attributes. A separate `ALTER ROLE bfo_app NOINHERIT` succeeded and was verified live; migration `20261221033834_bfo_app_noinherit` records it. The role remains deliberately `NOLOGIN` until a sufficiently privileged database owner provisions a strong password through an approved secret-management process. Do not work around this by using `postgres` or `service_role` as the app runtime.
 
 The connected Supabase organisation is currently on the **Free** plan. The current Supabase backup guide states that automatic daily backups are provided on Pro, Team and Enterprise, and recommends CLI logical dumps plus off-site copies for Free projects. BFO has no verified off-site dump/restore drill recorded. This checklist item therefore remains pending and release-blocking.
 
-The completed CI run is [GitHub Actions 50703593270](https://github.com/shriramdawange/BFO---BUSINESS-FINANCE-OS-by-DAVAN-TECHNOLOGIES/actions/runs/50703593270). Both CI jobs completed successfully, including the policy regression SQL and the disposable-app smoke test. Production Auth, `bfo_app` login, live database pool reuse, one organisation ownership recovery, and backup restoration remain unproven.
+The earlier completed CI run is [GitHub Actions 50703593270](https://github.com/shriramdawange/BFO---BUSINESS-FINANCE-OS-by-DAVAN-TECHNOLOGIES/actions/runs/50703593270), whose verify and smoke jobs passed. New commits now extend RLS testing, add CSRF/header checks, force RLS in the canonical schema, and add a disposable CI backup/restore rehearsal. The latest workflow run is pending at the time of this report update; treat the new checks as unverified until GitHub reports success. Production Auth, `bfo_app` login, live database pool reuse, one organisation ownership recovery, and off-site backup restoration remain unproven.
 
 ### Release decision
 
 **NOT PRODUCTION READY. Do not deploy or merge this branch to production yet.** The database tenant security controls and code-level Auth/JWT path are implemented and CI-tested. The remaining gates are operator-side: create and confirm the approved founder Auth identity; safely provision the restricted DB login and server secret; verify real Auth-to-profile mapping and app-level tenant/role flows; resolve the organisation with no active OWNER; and complete off-site backup plus clean restore verification. No production deployment, DNS change, or data deletion was performed during this re-audit.
+
+
+## 7. Additional hardening and operations work — 21 December 2026
+
+The following changes have been added to the same security branch and are being verified by CI:
+
+- All 26 public app tables now use both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`. The force-RLS production migration is `20261221033759_bfo_force_row_level_security`; the canonical `supabase/schema.sql` now includes those settings for fresh environments.
+- `bfo_app` is now explicitly `NOINHERIT` in live PostgreSQL and the canonical schema. It remains `NOLOGIN` by design until its credential and hosting secret can be provisioned together.
+- Production request-origin validation no longer trusts caller-provided `Host` or `X-Forwarded-Host` headers. State-changing production requests must include a same-origin `Origin`; `BFO_APP_ORIGIN` can pin the public host behind a reverse proxy.
+- JSON API responses now return `Cache-Control: no-store` and `Pragma: no-cache`. Middleware adds `nosniff`, frame denial, referrer and permissions policies, plus HSTS in production.
+- Supabase Auth session issuance deletes the legacy `bfo_session` browser cookie. Historical database session rows and password hashes remain untouched for audit/rollback.
+- Production startup validates that the runtime connects directly as `session_user=current_user=bfo_app` and that the role has LOGIN, NOINHERIT, NOSUPERUSER and NOBYPASSRLS.
+- The RLS SQL regression now exercises child-row relation reassignment, cross-tenant product/account references, tenant deletes and manager OWNER-escalation attempts. Request-origin tests cover missing Origin, cross-origin requests, spoofed forwarded headers and reverse-proxy origin configuration.
+- CI now includes a backup/restore round trip from the disposable smoke database into a clean PostgreSQL database. This proves the repo's logical dump/restore mechanics in CI only; it does not back up or restore the live Supabase project.
+- Added `docs/PRODUCTION_CUTOVER_RUNBOOK.md` with the controlled Auth mapping, runtime-role provisioning, staging validation, encrypted off-site backup, restore and go-live procedures.
+
+### Current limitations
+
+The connected organisation remains on Supabase Free, so automated daily backups are not provided. The team must configure the documented CLI dump schedule and encrypted off-site destination or upgrade the Supabase plan with explicit budget approval. No off-site backup, live restore or recovery-time measurement has been executed.
+
+There is still no BFO Vercel project/production secret store connected. The founder Auth identity and the four other BFO profile mappings have not been provisioned. Consequently, the real runtime DB login must remain disabled and the application must not be deployed to production.
+
+**Latest release status: NOT PRODUCTION READY.** The production blockers are operational and cannot be made green by changing checklist text: provision the Auth identities, provision the `bfo_app` password in a secret manager and host, complete real staging RLS/Auth tests, reconcile the ownerless organisation, and prove encrypted off-site restore.
