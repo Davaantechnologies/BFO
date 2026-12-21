@@ -115,6 +115,7 @@ A fresh audit was run against the live project after the latest branch commits:
 |---|---|
 | Public app tables | 26 |
 | RLS enabled | 26/26 |
+| RLS forced | 26/26 |
 | RLS disabled | 0 |
 | RLS policies | 98, all 26 tables covered |
 | Policy target role | All 98 policies target `bfo_app` |
@@ -126,13 +127,13 @@ A fresh audit was run against the live project after the latest branch commits:
 | Organisations | 3 |
 | Organisations without an active OWNER | 1 |
 
-The `bfo_app` role remains `NOLOGIN`, `NOSUPERUSER`, and `NOBYPASSRLS`; it owns no public tables. It has table DML privileges only as filtered by its RLS policies, plus access to the private policy helpers. The production `postgres` role has `BYPASSRLS` and must not be used by the app. The Auth path is present in code, but no Auth identity has been provisioned and no existing BFO profile has been linked; therefore the Supabase Auth migration is not yet an operational cutover.
+The `bfo_app` role remains `NOLOGIN`, `NOINHERIT`, `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, and `NOBYPASSRLS`; it owns no public tables. It has table DML privileges only as filtered by its RLS policies, plus access to the private policy helpers. The production `postgres` role has `BYPASSRLS` and must not be used by the app. The Auth path is present in code, but no Auth identity has been provisioned and no existing BFO profile has been linked; therefore the Supabase Auth migration is not yet an operational cutover.
 
 The first combined role-alteration statement was rejected because it included superuser-only attributes. A separate `ALTER ROLE bfo_app NOINHERIT` succeeded and was verified live; migration `20261221033834_bfo_app_noinherit` records it. The role remains deliberately `NOLOGIN` until a sufficiently privileged database owner provisions a strong password through an approved secret-management process. Do not work around this by using `postgres` or `service_role` as the app runtime.
 
 The connected Supabase organisation is currently on the **Free** plan. The current Supabase backup guide states that automatic daily backups are provided on Pro, Team and Enterprise, and recommends CLI logical dumps plus off-site copies for Free projects. BFO has no verified off-site dump/restore drill recorded. This checklist item therefore remains pending and release-blocking.
 
-The earlier completed CI run is [GitHub Actions 50703593270](https://github.com/shriramdawange/BFO---BUSINESS-FINANCE-OS-by-DAVAN-TECHNOLOGIES/actions/runs/50703593270), whose verify and smoke jobs passed. New commits now extend RLS testing, add CSRF/header checks, force RLS in the canonical schema, and add a disposable CI backup/restore rehearsal. The latest workflow run is pending at the time of this report update; treat the new checks as unverified until GitHub reports success. Production Auth, `bfo_app` login, live database pool reuse, one organisation ownership recovery, and off-site backup restoration remain unproven.
+The earlier completed CI run is [GitHub Actions 50703593270](https://github.com/shriramdawange/BFO---BUSINESS-FINANCE-OS-by-DAVAN-TECHNOLOGIES/actions/runs/50703593270), whose verify and smoke jobs passed. New commits now extend RLS testing, add CSRF/header checks, force RLS in the canonical schema, and add a disposable CI backup/restore rehearsal. The latest security-branch CI runs have been iterated against disposable PostgreSQL. The verify job passed on commit `dbc0f5b9ec133b81f8be55daea2a00bd4bcaedc2`; later verify jobs passed through the expanded RLS and production build stages, while the smoke suite exposed that its brute-force test had omitted the newly required same-origin header and was receiving 403 before testing rate limiting. The smoke client was corrected to send the real application origin. The latest branch head is being re-verified; do not call the updated smoke/restore job complete until GitHub reports success. Production Auth, `bfo_app` login, live database pool reuse, one organisation ownership recovery, and off-site backup restoration remain unproven.
 
 ### Release decision
 
@@ -160,3 +161,23 @@ The connected organisation remains on Supabase Free, so automated daily backups 
 There is still no BFO Vercel project/production secret store connected. The founder Auth identity and the four other BFO profile mappings have not been provisioned. Consequently, the real runtime DB login must remain disabled and the application must not be deployed to production.
 
 **Latest release status: NOT PRODUCTION READY.** The production blockers are operational and cannot be made green by changing checklist text: provision the Auth identities, provision the `bfo_app` password in a secret manager and host, complete real staging RLS/Auth tests, reconcile the ownerless organisation, and prove encrypted off-site restore.
+
+
+## 8. Final application hardening and latest CI state — 21 December 2026
+
+Additional changes now committed to the security branch:
+
+- Auth identity verification now occurs before the PostgreSQL pool connection is checked out. The verified Auth claims are still applied to the same connection only after `BEGIN`, using transaction-local `set_config(..., true)` for every standalone statement and explicit transaction. This reduces time holding a database connection during Auth verification while preserving request isolation.
+- The smoke test now sends a same-origin `Origin` header on all legitimate state-changing calls, including brute-force attempts. A separate originless login probe intentionally omits the header and asserts that production rejects it with 403.
+- The CI backup/restore comparison now checks row counts for the financial tables, journal debit/credit totals, zero unbalanced journal entries, RLS enabled count, FORCE RLS count and policy count after restoring into a clean database. It remains a disposable CI PostgreSQL rehearsal only—not a backup or restore of the live Supabase project.
+- The production cutover runbook specifies Supabase Shared Pooler transaction mode (port 6543) for serverless/Vercel runtime connections, a separate direct connection for migrations/backups, and a conservative `PG_POOL_MAX=1` starting point. It also notes that Supabase CLI dumps do not include the managed Auth and Storage schemas/objects by default.
+
+### Current CI state
+
+The latest branch head at this report update is `b506a0b7dd80e3c3061d2aae6e48be157b98c307`. New GitHub Actions verify jobs are running against that commit. Earlier failures were not database-isolation bypasses: they identified a malformed SQL test delimiter (fixed) and a smoke-test request missing the Origin header now required by the production CSRF control (fixed). Treat the latest verification and smoke/restore runs as pending until GitHub reports their final successful conclusions.
+
+### Remaining production blockers
+
+The live Supabase project still has zero Auth users and zero linked BFO profiles. `bfo_app` remains `NOLOGIN`; no runtime credential can be safely issued until a privileged database owner and secure hosting secret store are available. The connected Supabase organisation is on Free and no encrypted off-site backup or isolated live-project restore has been performed. One organisation has no active OWNER and must be reconciled by an authorised human. A BFO hosting project and production secret store are not connected. The in-memory rate limiter still needs a shared store before multi-instance traffic.
+
+**Release decision remains NOT PRODUCTION READY.** Do not merge or deploy until the Auth identities, restricted runtime credential, production-like staging tests, ownership reconciliation and encrypted off-site backup/restore gates are complete.
