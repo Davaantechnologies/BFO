@@ -78,14 +78,27 @@ export async function getRequestJwtClaims(): Promise<Record<string, string> | nu
 }
 
 export async function setSupabaseSessionCookies(session: SupabaseTokenResponse): Promise<void> {
+  if (!session.access_token || !session.refresh_token) {
+    throw new Error('Supabase Auth did not return a complete session');
+  }
+
   const jar = await cookies();
   const secure = process.env.NODE_ENV === 'production';
+  const expiresIn = Number(session.expires_in);
+  const accessMaxAge = Number.isFinite(expiresIn) && expiresIn > 0
+    ? Math.max(60, Math.min(Math.floor(expiresIn), 24 * 60 * 60))
+    : 3600;
+
+  // Remove the legacy application session cookie as soon as a Supabase Auth
+  // session is established. The old DB rows remain untouched for rollback/audit.
+  jar.delete('bfo_session');
+
   jar.set(BFO_SUPABASE_ACCESS_COOKIE, session.access_token, {
     httpOnly: true,
     secure,
     sameSite: 'lax',
     path: '/',
-    maxAge: Math.max(60, Number(session.expires_in) || 3600),
+    maxAge: accessMaxAge,
   });
   jar.set(BFO_SUPABASE_REFRESH_COOKIE, session.refresh_token, {
     httpOnly: true,
