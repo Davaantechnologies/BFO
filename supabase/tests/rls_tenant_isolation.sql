@@ -63,7 +63,7 @@ BEGIN
   SELECT count(*) INTO n FROM public.organizations;
   IF n<>1 THEN RAISE EXCEPTION 'Tenant organisation SELECT isolation failed'; END IF;
   SELECT count(*) INTO n FROM public.memberships;
-  IF n<>1 THEN RAISE EXCEPTION 'Tenant membership SELECT isolation failed'; END IF;
+  IF n<>2 THEN RAISE EXCEPTION 'Tenant membership SELECT isolation failed (expected owner + manager)'; END IF;
   SELECT count(*) INTO n FROM public.invoice_items;
   IF n<>1 THEN RAISE EXCEPTION 'Invoice child-row isolation failed'; END IF;
   SELECT count(*) INTO n FROM public.journal_lines;
