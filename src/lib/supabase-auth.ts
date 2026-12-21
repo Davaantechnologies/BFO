@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cookies } from 'next/headers';
 import {
   BFO_SUPABASE_ACCESS_COOKIE,
@@ -27,9 +28,16 @@ const verifiedUsers = new Map<string, CachedIdentity>();
 const CACHE_MS = 10_000;
 const MAX_CACHE = 2_000;
 
+// Keep only a one-way digest as the in-memory cache key. Raw bearer tokens
+// should not be retained as Map keys or exposed by accidental diagnostics.
+function tokenCacheKey(token: string): string {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
 export async function verifySupabaseAccessToken(token: string): Promise<SupabaseAuthUser | null> {
   if (!token) return null;
-  const cached = verifiedUsers.get(token);
+  const cacheKey = tokenCacheKey(token);
+  const cached = verifiedUsers.get(cacheKey);
   if (cached && cached.until > Date.now()) return cached.user;
   const config = getSupabaseAuthConfig();
   if (!config) return null;
@@ -40,13 +48,13 @@ export async function verifySupabaseAccessToken(token: string): Promise<Supabase
       cache: 'no-store',
     });
     if (!response.ok) {
-      verifiedUsers.delete(token);
+      verifiedUsers.delete(cacheKey);
       return null;
     }
     const user = (await response.json()) as SupabaseAuthUser;
     if (!user?.id || !user.email || !user.email_confirmed_at) return null;
     if (verifiedUsers.size >= MAX_CACHE) verifiedUsers.clear();
-    verifiedUsers.set(token, { user, until: Date.now() + CACHE_MS });
+    verifiedUsers.set(cacheKey, { user, until: Date.now() + CACHE_MS });
     return user;
   } catch {
     return null;
@@ -86,7 +94,7 @@ export async function setSupabaseSessionCookies(session: SupabaseTokenResponse):
     path: '/',
     maxAge: 60 * 60 * 24 * 60,
   });
-  verifiedUsers.delete(session.access_token);
+  verifiedUsers.delete(tokenCacheKey(session.access_token));
 }
 
 export async function clearSupabaseSessionCookies(): Promise<void> {
@@ -129,7 +137,7 @@ export async function signOutSupabaseToken(token: string | null): Promise<void> 
     } catch {
       // Local cookies are still cleared below; expired/revoked tokens cannot be reused.
     }
-    verifiedUsers.delete(token);
+    verifiedUsers.delete(tokenCacheKey(token));
   }
   await clearSupabaseSessionCookies();
 }
