@@ -70,6 +70,7 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/bfo_smoke
       BFO_ALLOW_DESTRUCTIVE_SEED: "true"
       BFO_ALLOW_LEGACY_AUTH_FOR_CI: "true"
+      BFO_APP_ORIGIN: "http://127.0.0.1:3000"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
