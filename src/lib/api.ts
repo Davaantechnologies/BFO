@@ -2,13 +2,19 @@ import { ipRequestOverLimit } from '@/lib/rate-limit';
 import { db } from './db';
 import { getAuth, resolveOrgId, roleFor, isSuperadmin, type AuthContext } from './auth';
 import { can, type Action, type Role } from './rbac';
+import { isSameOriginRequest } from './request-origin';
+
+const PRIVATE_API_HEADERS = {
+  'Cache-Control': 'no-store, max-age=0',
+  Pragma: 'no-cache',
+};
 
 export function json(data: unknown, status = 200): Response {
-  return Response.json(data, { status });
+  return Response.json(data, { status, headers: PRIVATE_API_HEADERS });
 }
 
 export function err(message: string, status = 400, extra?: Record<string, unknown>): Response {
-  return Response.json({ error: message, ...extra }, { status });
+  return Response.json({ error: message, ...extra }, { status, headers: PRIVATE_API_HEADERS });
 }
 
 export class HttpError extends Error {
@@ -27,37 +33,16 @@ export interface ReqCtx {
 }
 
 /**
- * Reject browser write requests that come from a different origin.
- * Non-browser clients that omit Origin remain usable; Fetch Metadata still
- * blocks requests explicitly marked as cross-site.
+ * Reject cross-origin state-changing requests. Browser writes require an
+ * Origin header in production; non-browser integration routes must implement
+ * their own signature/bearer authentication and should not rely on this guard.
  */
 export function assertSameOrigin(req: Request): Response | null {
-  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) return null;
-
-  if (req.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') {
-    return err('Cross-site requests are not allowed', 403);
+  if (isSameOriginRequest(req)) return null;
+  if (!req.headers.get('origin') && process.env.NODE_ENV === 'production') {
+    return err('Origin header is required for state-changing requests', 403);
   }
-
-  const origin = req.headers.get('origin');
-  if (!origin) return null;
-
-  try {
-    const requestUrl = new URL(req.url);
-    const proto = (req.headers.get('x-forwarded-proto') || requestUrl.protocol.replace(':', ''))
-      .split(',')[0]
-      .trim()
-      .replace(/:$/, '');
-    const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || requestUrl.host)
-      .split(',')[0]
-      .trim();
-    const expectedOrigin = new URL(proto + '://' + host).origin;
-    if (new URL(origin).origin !== expectedOrigin) {
-      return err('Request origin does not match this application', 403);
-    }
-  } catch {
-    return err('Invalid request origin', 403);
-  }
-  return null;
+  return err('Request origin does not match this application', 403);
 }
 
 /**

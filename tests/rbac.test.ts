@@ -8,6 +8,29 @@ test('owners retain full business administration', () => {
   assert.equal(can('OWNER', 'gst:file'), true);
 });
 
+test('managers can run daily operations but cannot administer owners, users or settings', () => {
+  assert.equal(can('MANAGER', 'invoice:create'), true);
+  assert.equal(can('MANAGER', 'invoice:edit'), true);
+  assert.equal(can('MANAGER', 'purchase:create'), true);
+  assert.equal(can('MANAGER', 'gst:file'), true);
+  assert.equal(can('MANAGER', 'team:manage'), false);
+  assert.equal(can('MANAGER', 'settings:manage'), false);
+});
+
+test('staff can perform operational billing and inventory tasks without financial administration', () => {
+  assert.equal(can('STAFF', 'invoice:view'), true);
+  assert.equal(can('STAFF', 'invoice:create'), true);
+  assert.equal(can('STAFF', 'payment:record'), true);
+  assert.equal(can('STAFF', 'inventory:manage'), true);
+  assert.equal(can('STAFF', 'invoice:delete'), false);
+  assert.equal(can('STAFF', 'purchase:delete'), false);
+  assert.equal(can('STAFF', 'accounting:view'), false);
+  assert.equal(can('STAFF', 'journal:create'), false);
+  assert.equal(can('STAFF', 'gst:file'), false);
+  assert.equal(can('STAFF', 'team:manage'), false);
+  assert.equal(can('STAFF', 'settings:manage'), false);
+});
+
 test('external accountants can work on assigned books without owner administration', () => {
   assert.equal(can('ACCOUNTANT', 'console:access'), true);
   assert.equal(can('ACCOUNTANT', 'accounting:view'), true);

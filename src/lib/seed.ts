@@ -49,12 +49,16 @@ const TABLES = [
 ];
 
 export async function wipeAll(): Promise<void>{
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Demo-data wipe is permanently disabled in production.');
+  }
   await tx(async () => {
     for (const t of TABLES) (await db.exec(`DELETE FROM ${t}`));
   });
 }
 
 export async function runSeedIfEmpty(): Promise<void>{
+  if (process.env.NODE_ENV === 'production') return;
   const { c } = (await db.prepare('SELECT COUNT(*) AS c FROM users').get()) as { c: number };
   if (c > 0) return;
   (await runSeed());
@@ -96,12 +100,7 @@ function calcTotals(items: SeedItem[], interState: boolean) {
 
 export async function runSeed(): Promise<void>{
   if (process.env.NODE_ENV === 'production') {
-    const existing = (await db.prepare(
-      'SELECT (SELECT COUNT(*) FROM users) + (SELECT COUNT(*) FROM organizations) AS total',
-    ).get()) as { total: number };
-    if (existing.total > 0 && process.env.BFO_ALLOW_DESTRUCTIVE_SEED !== 'true') {
-      throw new Error('Refusing to wipe production business data. Set BFO_ALLOW_DESTRUCTIVE_SEED=true only for a controlled recovery.');
-    }
+    throw new Error('Demo seed/reseed is permanently disabled in production. Use reviewed migrations and controlled imports instead.');
   }
   srand(20261207);
   (await wipeAll());

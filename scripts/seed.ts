@@ -1,6 +1,10 @@
 import { runSeed, runSeedIfEmpty } from '../src/lib/seed';
 
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    console.error('Demo seed/reseed is permanently disabled in production.');
+    process.exit(1);
+  }
   const force = process.argv.includes('--force');
   if (force && process.env.DATABASE_URL && process.env.BFO_ALLOW_DESTRUCTIVE_SEED !== 'true') {
     console.error(

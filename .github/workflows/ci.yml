@@ -44,6 +44,8 @@ jobs:
         run: npm test
       - name: Apply database schema
         run: npm run db:migrate
+      - name: Tenant RLS regression
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls_tenant_isolation.sql
       - name: Production build
         run: npm run build
 
@@ -67,6 +69,8 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/bfo_smoke
       BFO_ALLOW_DESTRUCTIVE_SEED: "true"
+      BFO_ALLOW_LEGACY_AUTH_FOR_CI: "true"
+      BFO_APP_ORIGIN: "http://127.0.0.1:3000"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -94,10 +98,45 @@ jobs:
           echo "server failed to become healthy"
           cat server.log || true
           exit 1
-      - name: Seed demo data
-        run: npm run db:seed -- --force
+      - name: Seed disposable CI demo data
+        run: NODE_ENV=test npm run db:seed -- --force
       - name: Smoke tests
         run: npm run smoke
+      - name: Backup and restore rehearsal
+        env:
+          RESTORE_URL: postgresql://postgres:postgres@127.0.0.1:5432/bfo_smoke_restore
+        run: |
+          set -euo pipefail
+          backup_file="${RUNNER_TEMP}/bfo-smoke-${GITHUB_RUN_ID}.dump"
+          pg_dump --format=custom --no-owner --no-acl --file "$backup_file" "$DATABASE_URL"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE bfo_smoke_restore"
+          psql "$RESTORE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN BYPASSRLS;
+          CREATE ROLE bfo_app NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+          SQL
+          pg_restore --exit-on-error --no-owner --no-acl --dbname="$RESTORE_URL" "$backup_file"
+          audit_sql="SELECT jsonb_build_object(
+            'users',(SELECT count(*) FROM public.users),
+            'organizations',(SELECT count(*) FROM public.organizations),
+            'memberships',(SELECT count(*) FROM public.memberships),
+            'invoices',(SELECT count(*) FROM public.invoices),
+            'invoice_items',(SELECT count(*) FROM public.invoice_items),
+            'journal_entries',(SELECT count(*) FROM public.journal_entries),
+            'journal_lines',(SELECT count(*) FROM public.journal_lines),
+            'journal_debits',(SELECT coalesce(sum(debit),0) FROM public.journal_lines),
+            'journal_credits',(SELECT coalesce(sum(credit),0) FROM public.journal_lines),
+            'unbalanced_journal_entries',(SELECT count(*) FROM (SELECT entry_id FROM public.journal_lines GROUP BY entry_id HAVING coalesce(sum(debit),0)<>coalesce(sum(credit),0)) q),
+            'rls_enabled',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relrowsecurity),
+            'rls_forced',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relforcerowsecurity),
+            'policies',(SELECT count(*) FROM pg_policies WHERE schemaname='public')
+          )::text"
+          source_audit="$(psql "$DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c "$audit_sql")"
+          restored_audit="$(psql "$RESTORE_URL" -X -A -t -v ON_ERROR_STOP=1 -c "$audit_sql")"
+          printf 'source:   %s\nrestored: %s\n' "$source_audit" "$restored_audit"
+          test "$source_audit" = "$restored_audit"
+          rm -f "$backup_file"
       - name: Server logs on failure
         if: failure()
         run: cat server.log || true

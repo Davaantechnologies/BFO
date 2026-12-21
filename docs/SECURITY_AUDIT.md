@@ -1,139 +1,116 @@
-# BFO — Security Audit & Remediation
+# BFO — Security Audit & Production Readiness
 
-*Audited 2026-12-19 against `7ac7177` + production-readiness changes.
-Method: source inspection of every auth/admin/guard path, live inspection of
-the Supabase project via read-only SQL, exploit-oriented smoke tests.*
+**Audit date:** 2026-12-21  
+**Scope:** Supabase production project, database roles/grants/RLS, tenant policy tests, and current GitHub application source.  
+**Decision:** NOT production-approved. Database tenant RLS has been implemented and policy-tested; the app's Supabase Auth and transaction-context integration is still pending.
 
 ## Executive summary
 
-The application layer was already solid (parameterised SQL, salted scrypt
-sessions, RBAC, same-origin writes, tenant scoping). The **critical gap was at
-the database exposure layer**: Supabase's Data-API roles held full DML on every
-application table. That has been revoked and verified. Auth hardening (login
-rate limiting, password policy) and error-disclosure fixes are implemented and
-covered by regression tests.
+The live Supabase project is healthy. RLS is enabled on all 26 public application tables. 98 policies restrict access to the server runtime role `bfo_app`, and the Supabase Security Advisor currently reports no security lints. The Data API roles `anon` and `authenticated` continue to have no public schema usage or application table grants.
 
-## Findings & status
+The app code still uses its custom `bfo_session` cookie and direct PostgreSQL. The application has not yet been changed to Supabase Auth, and the runtime role `bfo_app` remains NOLOGIN. Therefore the database policy layer is ready for the planned Auth cutover, but the application is not ready to connect as `bfo_app` yet.
 
-| # | Severity | Finding | Status | Verification |
-|---|---|---|---|---|
-| S1 | **Critical** | Supabase Data-API roles `anon`/`authenticated`/`service_role` had full DML (incl. TRUNCATE/TRIGGER) on all 26 public tables; RLS disabled everywhere | **FIXED** — all grants revoked; future auto-grants neutralised for `postgres`-owned defaults | Re-query: `role_table_grants` for those roles = **0 rows** (was 182 rows each) |
-| S2 | **High** | Application connected as highly-privileged `postgres` | **FIXED (role)** — `bfo_app` created: NOLOGIN until founder sets a password, non-super, no BYPASSRLS, exactly 26×4 = 104 DML grants, no DDL | `pg_roles` + `role_table_grants` query |
-| S3 | **High** | No login rate limiting / brute-force protection | **FIXED** — per-(IP,email) 5 failures/10 min → 429; per-IP 100 failures/10 min; success clears the email window (`src/lib/rate-limit.ts`, login route) | Smoke: 6 bad logins → **429** |
-| S4 | Medium | Registration allowed 6-character passwords | **FIXED** — minimum 8 for *new* registrations (existing users unaffected; login does not re-check length) | Smoke: `short1` → **422** |
-| S5 | Medium | Internal DB errors leaked to clients (`Could not create account: duplicate key value violates…`) | **FIXED** — `DbError` in `db.ts`: client sees generic "Database operation failed", original error logged server-side only; intentional business messages ("Amount exceeds outstanding") still pass through | Source review of all9 catch sites; smoke green |
-| S6 | Medium | Destructive seed/reset could target a live Postgres DB | **FIXED** — `seed --force` / `reset` refuse when `DATABASE_URL` is set unless `BFO_ALLOW_DESTRUCTIVE_SEED=true` | Live test: refusal message observed, then flag-gated success |
-| S7 | Medium | No health endpoint for deploy/uptime probing | **FIXED** — `GET /api/health` (no auth, no DB, no secrets) | Smoke + CI health-wait |
-| S8 | Medium | Schema migration ran inside the app runtime (DDL as runtime role) | **FIXED** — `BFO_DB_AUTO_MIGRATE` default OFF in production; `npm run db:migrate` runs `supabase/schema.sql` with a separate credential | Code + docs; production boot verified with pre-migrated DB |
-| S9 | Medium | RLS disabled on all tables (Security Advisor warnings) | **DOCUMENTED LIMITATION — intentionally not enabled** (see below) | N/A |
-| S10 | Low | `supabase_admin`-owned default privileges still auto-grant to Data-API roles for future tables | **ACCEPTED RISK** — `postgres` cannot alter another role's default ACL (error 42501 observed); our migrations run as `postgres` (verified `current_user`), whose defaults were neutralised | Query attempted; failure recorded honestly |
-| S11 | Low | No email verification / MFA | **NOT IMPLEMENTED** — requires an SMTP/provider decision (founder action) | — |
-| S12 | Low | Rate limiter is in-memory (single instance, clears on restart) | **ACCEPTED for pilot** — correct on one Heroku Basic dyno; upgrade path: Supabase-backed counter | Documented |
-| S13 | Low | `npm audit`: 2 vulnerabilities (1 high,1 moderate) — postcss chain via `next` | **ACCEPTED** — pre-existing; only fix is a Next canary bump (breaking risk). No exploit path in our build pipeline (postcss runs at build time on trusted code) | `npm audit` output |
-| S14 | Low | Cloudinary unsigned preset (when configured) | **PENDING founder setup** — restrict preset to signed/not-enabled + folder + max file size in Cloudinary dashboard | — |
-| S15 | Low | AI sends business digest to OpenRouter | **ACCEPTED with conditions** — key server-side, `AI_DISABLED` without key, question capped at 2 000 chars, messages truncated; data-minimisation review before real customer data | Source review |
+## 1. Live database findings
 
-## Supabase exposure — what was actually found (live queries)
+| Check | Result |
+|---|---:|
+| Project | `bfo-production` |
+| PostgreSQL | 17.12 |
+| Public application tables | 26 |
+| RLS enabled | 26 |
+| RLS disabled | 0 |
+| RLS policies | 98 |
+| Security Advisor findings | 0 |
+| `anon` public schema usage | false |
+| `authenticated` public schema usage | false |
+| `anon` table SELECT grant on `public.users` | false |
+| `bfo_app` superuser | false |
+| `bfo_app` BYPASSRLS | false |
+| `bfo_app` LOGIN | false |
+| Supabase Auth users | 0 |
+| BFO application users | 5 |
+| Auth-mapped BFO users | 0 |
 
-```sql
--- Roles with table grants (public schema):
-anon, authenticated, service_role → 182 grant rows each (26 tables × 7 privileges)
--- RLS: all 26 tables relrowsecurity = false
--- postgres: rolsuper = false, rolbypassrls = true
--- SECURITY DEFINER functions in public: 0   Serial/sequence columns: 0
--- DB size: 12 MB   REST (Data API) health: UNHEALTHY (db_schema empty)
-```
+The legacy `public.sessions` table remains RLS-enabled with an explicit deny-all policy for `bfo_app`. Do not reactivate it as an alternative authentication system.
 
-### Remediation applied (migration `bfo_harden_data_api_roles`)
+## 2. RLS policy design
 
-```sql
-REVOKE ALL ON ALL TABLES/SEQUENCES/FUNCTIONS IN SCHEMA public
-  FROM anon, authenticated, service_role;
-REVOKE USAGE ON SCHEMA public FROM anon, authenticated, service_role, PUBLIC;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-  REVOKE ALL ON TABLES/SEQUENCES/FUNCTIONS FROM anon, authenticated, service_role;
-CREATE ROLE bfo_app NOLOGIN;              -- + DML grants, future-table grants
-```
+Private helper functions are in the non-exposed `private` schema, use a fixed empty search path, and have EXECUTE granted only to `bfo_app`. They map verified `auth.uid()` to `public.users.auth_user_id`, then check active memberships and organisation roles.
 
-**Verified after:** zero grants to any Data-API role; `bfo_app` = NOLOGIN,
-non-super, no BYPASSRLS, 104 DML grants (26 tables × SELECT/INSERT/UPDATE/DELETE).
+Policy coverage:
+- Users: self profile and platform-admin access; self-service cannot assign platform roles.
+- Organisations: member read, owner update, authenticated creator attribution for new workspaces.
+- Memberships: self/team read; owners/managers can manage non-owner membership; managers cannot assign OWNER.
+- Tenant-owned tables: organisation membership required; INSERT/UPDATE/DELETE constrained by table-specific roles.
+- Child rows: invoice items inherit invoice access; purchase items inherit purchase access; journal lines inherit journal-entry access and require same-tenant account references.
+- Audit logs: append-only at the policy layer.
+- Notifications: personal rows scoped to recipient and organisation.
 
-Repository-wide search confirmed **no** `@supabase/supabase-js`, no REST/GraphQL
-calls, no `*.supabase.co` fetches, and `NEXT_PUBLIC_SUPABASE_*` is unused — the
-app talks direct Postgres only, so the Data API is not required by any code path.
+The policies deliberately target `bfo_app`; they do not expose direct table access to Supabase `anon` or `authenticated` roles. The application must connect as `bfo_app` after the Auth integration.
 
-### Why RLS is deliberately NOT enabled (S9)
+## 3. Policy regression tests completed
 
-BFO authenticates with its own session cookies, not Supabase Auth. Generic
-`auth.uid()` policies would not match BFO users and would either block the app
-or provide theatre. Tenant-aware RLS would require per-request
-`SET LOCAL app.org_id` on **every** connection (pool-safe) plus26 policies —
-a change this audit could not fully verify end-to-end. Enabling RLS without
-working policies would take the product down.
+Temporary test roles, Auth identities and BFO rows were created inside SQL transactions and rolled back. Verified:
+- Tenant A sees only its own customers, organisation and memberships.
+- Tenant A cannot insert or update Tenant B customer rows.
+- Tenant A cannot see or update Tenant B invoice items and journal lines.
+- Manager self-promotion to platform ADMIN is rejected.
+- Manager assignment of OWNER to another user is rejected.
+- Manager assignment of STAFF is accepted.
+- The post-test audit found zero temporary probe users and zero temporary probe roles.
 
-**Actual boundary in place instead (verified):**
-1. Data-API roles have **zero** database privileges (above).
-2. REST health check shows no served schema (confirm in dashboard: Settings →
-   Integrations → Data API → should be disabled — manual checkpoint).
-3. Runtime uses a least-privilege role (`bfo_app`) once the founder sets its
-   password — tenant isolation remains application-enforced (below) and tested.
-4. Application-level tenant scoping + RBAC + audit on every org-scoped route.
+These tests validate database RLS behaviour using synthetic JWT claim context. They do **not** yet validate the application's production JWT propagation or pooled connection behaviour.
 
-This is documented as a limitation, **not** claimed as RLS protection.
+## 4. Authentication migration — pending
 
-## Authorization & multi-tenancy — tested
+Current repository source still uses:
+- `bfo_session` custom cookie;
+- password hashes in `public.users.password_hash`;
+- custom `public.sessions`;
+- direct `pg` SQL and app-side RBAC.
 
-| Test | Result |
-|---|---|
-| Second synthetic org reads org-1 invoice by ID | **404** (smoke) |
-| Second org lists invoices — org-1 invoice absent | **PASS** (smoke) |
-| Second org lists customers — empty, no leakage | **PASS** (smoke) |
-| Staff cannot invite (RBAC) | **403** (smoke) |
-| Non-superadmin blocked from admin API | **403** (smoke) |
-| Suspended user cannot log in | **403** (smoke) |
-| Suspended workspace: writes blocked / reads allowed | **403 / 200** (smoke) |
-| Expired trial blocks writes (402), superadmin bypass via shared `isSuperadmin()` | **PASS** (smoke) |
-| Cross-origin write rejected (`assertSameOrigin`) | Implemented; origin-less clients (curl/smoke) allowed by design |
+Database groundwork is present:
+- `users.auth_user_id` FK to `auth.users(id)`;
+- `organizations.created_by_user_id`;
+- `private.bfo_bootstrap_founder(text)`, gated to the verified, email-confirmed founder address and one-time first-ADMIN condition.
 
-All org-scoped SQL carries `org_id = ?` bound from the *session-derived*
-context (`guard()` → `resolveOrgId`), never from a client-supplied org id.
+Still required:
+1. Implement Supabase Auth in Next.js login/logout/invite flow.
+2. Validate Supabase Auth identity server-side on every request.
+3. Set verified JWT claims transaction-locally for every DB query/transaction.
+4. Refuse production startup unless runtime DB role is `bfo_app`, non-superuser and non-BYPASSRLS.
+5. Complete founder bootstrap and require MFA.
+6. Disable public signups and use controlled invitations.
+7. Test refresh-token rotation, revocation, expiry, concurrent pooled queries and all RBAC paths.
 
-## Authentication implementation review
+Do not grant `bfo_app` LOGIN until the matching secret is stored in the hosting provider and the Auth integration is deployed to a protected staging environment.
 
-| Area | Implementation | Status |
-|---|---|---|
-| Password storage | scrypt (N=16384 default), 16-byte salt, 64-byte key, `timingSafeEqual` verify | PASS |
-| Session tokens | 32 random bytes, stored hashed-what? — raw token in HTTP-only cookie, row in `sessions` | PASS |
-| Cookie | HTTP-only, SameSite=Lax, `Secure` in production, 7-day expiry, logout invalidates row | PASS |
-| Origin/CSRF | `assertSameOrigin` on writes + SameSite=Lax | PASS |
-| Brute force | Per-(IP,email) + per-IP failure windows → 429 | PASS (new) |
-| Password policy | ≥8 chars at registration | PASS (new) |
-| Session fixation | New session id issued at login; logout destroys row | PASS |
-| Email verification | Not implemented | NOT TESTED (needs SMTP decision) |
-| MFA | Not implemented | NOT TESTED (future) |
+## 5. Backups and deployment
 
-## Other areas checked
+Supabase organisation plan: Free. The Free plan has no automated daily backups. The live project's off-site dump and restore drill has not been verified. Supabase Pro currently includes daily backups stored for seven days. Sources: [Free plan backups](https://supabase.com/kb/faqs/platform/free-plan-backups), [backup docs](https://supabase.com/docs/guides/platform/backups), [pricing](https://supabase.com/pricing).
 
-- **SQL injection:** every query parameterised (`?` → `$n` translation is
-  quote-aware); no string-concatenated user input found in SQL. PASS.
-- **XSS:** no `dangerouslySetInnerHTML`; React escaping default. PASS.
-- **Open redirects:** no user-controlled `redirect()` targets found. PASS.
-- **File uploads:** OCR ≤10 MB + MIME by extension/type; product images
-  ≤700 000-char data URLs; settings logo ≤7 MB; Cloudinary path validates
-  `data:image/` prefix. PASS (with S14 pending).
-- **Error disclosure:** fixed via `DbError` (S5). PASS.
-- **Secrets:** none committed (scan clean); all keys server-side only. PASS.
-- **Audit trail:** `writeAudit` on privileged actions incl. admin ops, plan
-  changes, suspensions. PASS.
-- **API abuse:** auth rate limits (new); AI/OCR have size caps + quota (plan
-  OCR quota → 402). Partial — no global per-IP API throttle (future).
+Vercel team `Quanta`: Hobby. No BFO project exists. Hobby is designated for personal/non-commercial usage; Vercel Pro is the plan for commercial applications. Sources: [Vercel pricing](https://vercel.com/pricing), [Hobby plan](https://vercel.com/docs/plans/hobby).
 
-## Remaining risks (honest list)
+No BFO deployment or DNS change has been made.
 
-1. RLS not enabled — bounded by revoked grants + app-level isolation (S9).
-2. `supabase_admin` default ACLs remain (S10) — platform-owned only.
-3. No email verification / MFA (S11) — founder decision required.
-4. In-memory rate limiting (S12) — fine for one dyno; revisit at scale.
-5. Backups: Supabase Free has **no automated backups** — see
-   `docs/DATABASE_OPERATIONS.md`; upgrade to Pro before real customer data.
-6. Payments not implemented — `docs/PAYMENTS.md`; commercial launch blocked.
+## 6. Change history
+
+Supabase migrations:
+- `bfo_supabase_auth_tenant_rls_foundation`
+- `bfo_explicitly_deny_legacy_sessions`
+- `bfo_one_time_founder_auth_bootstrap`
+
+Git branch: `security/supabase-auth-rls`. Migration files and the current status report are committed there. `main` remains unchanged.
+
+## 7. Release blockers
+
+- Supabase Auth is not wired into the app.
+- JWT claims are not yet propagated into every PostgreSQL transaction.
+- `bfo_app` remains NOLOGIN; no runtime DB secret is deployed.
+- No BFO Vercel project or commercial hosting plan.
+- No verified manual backup/restore drill or daily automated backups.
+- No mapped founder Auth identity; currently 0 Auth users and 5 existing BFO app users.
+- Public signup disablement and MFA configuration are not verified.
+- No production E2E test with real Auth users and live pool reuse.
+
+**No users, organisations or finance records were deleted. No database passwords or API secrets were changed.**

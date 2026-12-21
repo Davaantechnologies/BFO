@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { db } from './db';
 import { newToken } from './crypto';
+import { BFO_SUPABASE_ACCESS_COOKIE, getRequestSupabaseIdentity, signOutSupabaseToken } from './supabase-auth';
 import type { Role } from './rbac';
 
 const COOKIE = 'bfo_session';
@@ -49,6 +50,24 @@ export async function createSession(userId: string): Promise<string> {
 }
 
 export async function destroySession(): Promise<void> {
+  if (process.env.BFO_AUTH_PROVIDER === 'supabase') {
+    let token: string | null = null;
+    try {
+      const jar = await cookies();
+      token = jar.get(BFO_SUPABASE_ACCESS_COOKIE)?.value ?? null;
+    } catch {
+      // Route Handlers provide the cookie store.
+    }
+    await signOutSupabaseToken(token);
+    try {
+      const jar = await cookies();
+      jar.delete(COOKIE);
+      jar.delete('bfo_org');
+    } catch {
+      // Cookie store unavailable.
+    }
+    return;
+  }
   try {
     const jar = await cookies();
     const token = jar.get(COOKIE)?.value;
@@ -70,15 +89,8 @@ export async function getSessionToken(): Promise<string | null> {
 
 /** Resolve the current auth context (user + memberships), or null. */
 export async function getAuth(): Promise<AuthContext | null> {
-  const token = await getSessionToken();
-  if (!token) return null;
-  const row = (await db
-    .prepare(
-      `SELECT u.id, u.name, u.email, u.type, u.title, u.is_superadmin, u.platform_role, u.status, s.expires_at
-       FROM sessions s JOIN users u ON u.id = s.user_id
-       WHERE s.token = ?`,
-    )
-    .get(token)) as
+  let verifiedAuthEmail: string | null = null;
+  let row:
     | {
         id: string;
         name: string;
@@ -88,13 +100,38 @@ export async function getAuth(): Promise<AuthContext | null> {
         is_superadmin: number;
         platform_role: string | null;
         status: string;
-        expires_at: string;
+        expires_at?: string | null;
       }
     | undefined;
+
+  if (process.env.BFO_AUTH_PROVIDER === 'supabase') {
+    const identity = await getRequestSupabaseIdentity();
+    if (!identity) return null;
+    verifiedAuthEmail = identity.email.toLowerCase();
+    row = (await db
+      .prepare(
+        `SELECT u.id, u.name, u.email, u.type, u.title, u.is_superadmin, u.platform_role, u.status
+         FROM users u WHERE u.auth_user_id = ? LIMIT 1`,
+      )
+      .get(identity.id)) as typeof row;
+  } else {
+    const token = await getSessionToken();
+    if (!token) return null;
+    row = (await db
+      .prepare(
+        `SELECT u.id, u.name, u.email, u.type, u.title, u.is_superadmin, u.platform_role, u.status, s.expires_at
+         FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.token = ?`,
+      )
+      .get(token)) as typeof row;
+  }
+
   if (!row) return null;
-  if (row.status === 'SUSPENDED') return null; // platform-suspended account
-  if (row.expires_at < new Date().toISOString()) {
-    (await db.prepare('DELETE FROM sessions WHERE token = ?').run(token));
+  if (verifiedAuthEmail && row.email.toLowerCase() !== verifiedAuthEmail) return null;
+  if (row.status === 'SUSPENDED') return null;
+  if (row.expires_at && row.expires_at < new Date().toISOString()) {
+    const token = await getSessionToken();
+    if (token) (await db.prepare('DELETE FROM sessions WHERE token = ?').run(token));
     return null;
   }
   const memberships = (await db
@@ -157,6 +194,9 @@ export function roleFor(auth: AuthContext, orgId: string): Role | null {
  */
 export function isSuperadmin(auth: { user: { email: string; is_superadmin?: number } }): boolean {
   if (auth.user.is_superadmin === 1) return true;
+  // Supabase Auth mode treats the database mapping as the only authority.
+  // The legacy environment email allowlist is disabled during the migration.
+  if (process.env.BFO_AUTH_PROVIDER === 'supabase') return false;
   const envList = (process.env.BFO_SUPERADMIN_EMAILS || '')
     .split(',')
     .map((e) => e.trim().toLowerCase())

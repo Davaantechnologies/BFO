@@ -38,8 +38,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (!['ACTIVE', 'SUSPENDED'].includes(status)) return err('status must be ACTIVE or SUSPENDED', 422);
 
   (await db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, id));
-  if (status === 'SUSPENDED') {
-    (await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id)); // kill live sessions immediately
+  if (status === 'SUSPENDED' && process.env.BFO_AUTH_PROVIDER !== 'supabase') {
+    // Supabase Auth sessions are invalidated by RLS identity mapping through
+    // users.status='SUSPENDED'; the legacy sessions table is deny-all in Auth mode.
+    (await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id));
   }
   // Audit against the user's primary org (audit_logs.org_id is required).
   const membership = (await db.prepare('SELECT org_id FROM memberships WHERE user_id = ? LIMIT 1').get(id)) as

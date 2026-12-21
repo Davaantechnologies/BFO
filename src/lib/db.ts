@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Pool, types as pgTypes, type PoolClient } from 'pg';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { getRequestJwtClaims } from './supabase-auth';
 
 /**
  * Data layer — PostgreSQL only (Supabase).
@@ -81,7 +82,7 @@ function sslFromUrl(url: string): { rejectUnauthorized: boolean } | undefined {
   if (mode === 'disable' || mode === 'allow' || mode === 'prefer') return undefined;
   // require / verify-ca / verify-full: Supabase pooler presents certs that
   // need this in the Vercel/serverless runtime; toggle via PG_SSL_REJECT_UNAUTHORIZED=true.
-  const reject = process.env.PG_SSL_REJECT_UNAUTHORIZED === 'true';
+  const reject = process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false';
   return { rejectUnauthorized: reject };
 }
 
@@ -220,6 +221,10 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
   const outer = txStore.getStore();
   if (outer) return fn(); // nested tx → join the transaction already open on this context
   await ensurePgSchema();
+  // Verify the request identity before checking out a pooled DB connection.
+  // The verified claims are still applied transaction-locally immediately
+  // after BEGIN, so they cannot leak across pooled requests.
+  const rlsClaims = await resolveRlsJwtClaims();
   const client = await requirePool().connect();
   const handle: TxHandle = {
     query: (sql, args, kind) => pgRun(client, sql, args, kind),
@@ -231,6 +236,7 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
     return await txStore.run(handle, async () => {
       try {
         await client.query('BEGIN');
+        await setRlsJwtContext(client, rlsClaims);
       } catch (e) {
         throw dbErr(e);
       }
@@ -260,12 +266,45 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
 // Unified execution
 // ---------------------------------------------------------------------------
 
+type RlsJwtClaims = Record<string, string> | null;
+
+/** Verify the caller before reserving a database connection. */
+async function resolveRlsJwtClaims(): Promise<RlsJwtClaims> {
+  if (process.env.BFO_AUTH_PROVIDER !== 'supabase') return null;
+  return getRequestJwtClaims();
+}
+
+/** Apply only server-verified claims, scoped to the active transaction. */
+async function setRlsJwtContext(client: PoolClient, claims: RlsJwtClaims): Promise<void> {
+  if (process.env.BFO_AUTH_PROVIDER !== 'supabase') {
+    await client.query("SELECT set_config('request.jwt.claims', '{}', true)");
+    await client.query("SELECT set_config('request.jwt.claim.sub', '', true)");
+    return;
+  }
+  const payload = JSON.stringify(claims ?? {});
+  await client.query("SELECT set_config('request.jwt.claims', $1, true)", [payload]);
+  await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [claims?.sub ?? '']);
+}
+
 async function execute(sql: string, args: unknown[], kind: 'get' | 'all' | 'run'): Promise<any> {
   try {
     const inTx = txStore.getStore();
     if (inTx) return await inTx.query(sql, args, kind);
     await ensurePgSchema();
-    return await pgRun(requirePool(), sql, args, kind);
+    const rlsClaims = await resolveRlsJwtClaims();
+    const client = await requirePool().connect();
+    try {
+      await client.query('BEGIN');
+      await setRlsJwtContext(client, rlsClaims);
+      const result = await pgRun(client, sql, args, kind);
+      await client.query('COMMIT');
+      return result;
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch { /* connection already broken */ }
+      throw e;
+    } finally {
+      client.release();
+    }
   } catch (e) {
     throw dbErr(e);
   }
@@ -276,9 +315,59 @@ async function execSql(sql: string): Promise<void> {
     const inTx = txStore.getStore();
     if (inTx) return await inTx.exec(sql);
     await ensurePgSchema();
-    await requirePool().query(sql);
+    const rlsClaims = await resolveRlsJwtClaims();
+    const client = await requirePool().connect();
+    try {
+      await client.query('BEGIN');
+      await setRlsJwtContext(client, rlsClaims);
+      await client.query(sql);
+      await client.query('COMMIT');
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch { /* connection already broken */ }
+      throw e;
+    } finally {
+      client.release();
+    }
   } catch (e) {
     throw dbErr(e);
+  }
+}
+
+/** Production app processes may only connect as the least-privilege RLS role. */
+export async function assertRuntimeDatabaseRole(): Promise<void> {
+  if (process.env.NODE_ENV !== 'production') return;
+  const sslMode = /[?&]sslmode=([a-z]+)/i.exec(pgUrl)?.[1]?.toLowerCase();
+  if (!sslMode || !['require', 'verify-ca', 'verify-full'].includes(sslMode)) {
+    throw new Error('BFO production DATABASE_URL must require TLS (sslmode=require or stricter)');
+  }
+  if (process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'true') {
+    throw new Error('BFO production must verify the PostgreSQL TLS certificate (PG_SSL_REJECT_UNAUTHORIZED=true)');
+  }
+  const result = await requirePool().query(
+    `SELECT session_user AS session_role, current_user AS role_name,
+            r.rolcanlogin, r.rolinherit, r.rolsuper, r.rolbypassrls
+     FROM pg_roles r WHERE r.rolname = current_user`,
+  );
+  const role = result.rows[0] as {
+    session_role?: string;
+    role_name?: string;
+    rolcanlogin?: boolean;
+    rolinherit?: boolean;
+    rolsuper?: boolean;
+    rolbypassrls?: boolean;
+  } | undefined;
+  if (
+    !role ||
+    role.session_role !== 'bfo_app' ||
+    role.role_name !== 'bfo_app' ||
+    !role.rolcanlogin ||
+    role.rolinherit ||
+    role.rolsuper ||
+    role.rolbypassrls
+  ) {
+    throw new Error(
+      'BFO production DATABASE_URL must authenticate directly as bfo_app (LOGIN, NOINHERIT, NOSUPERUSER, NOBYPASSRLS)',
+    );
   }
 }
 

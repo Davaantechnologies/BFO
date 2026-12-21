@@ -34,9 +34,12 @@ class Client {
     method: string,
     path: string,
     body?: unknown,
-  ): Promise<{ status: number; json: any; text: string }> {
+  ): Promise<{ status: number; json: any; text: string; headers: Headers }> {
     const headers: Record<string, string> = {};
     if (this.cookie) headers.cookie = this.cookie;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) {
+      headers.origin = new URL(BASE).origin;
+    }
     if (body !== undefined) headers['content-type'] = 'application/json';
     const res = await fetch(`${BASE}${path}`, {
       method,
@@ -55,14 +58,14 @@ class Client {
     } catch {
       /* html */
     }
-    return { status: res.status, json, text };
+    return { status: res.status, json, text, headers: res.headers };
   }
 }
 
 async function login(email: string, password = 'demo123'): Promise<Client> {
   const c = new Client();
   const r = await c.req('POST', '/api/auth/login', { email, password });
-  if (r.status !== 200) throw new Error(`login failed for ${email}: ${r.status}`);
+  if (r.status !== 200) throw new Error(`login failed for ${email}: ${r.status} ${r.text.slice(0, 180)}`);
   return c;
 }
 
@@ -89,7 +92,9 @@ async function main() {
     'security headers present',
     hdrRes.headers.get('x-content-type-options') === 'nosniff' &&
       hdrRes.headers.get('x-frame-options') === 'DENY' &&
-      !!hdrRes.headers.get('referrer-policy'),
+      !!hdrRes.headers.get('referrer-policy') &&
+      !!hdrRes.headers.get('permissions-policy') &&
+      !!hdrRes.headers.get('strict-transport-security'),
     `nosniff=${hdrRes.headers.get('x-content-type-options')} frame=${hdrRes.headers.get('x-frame-options')}`,
   );
 
@@ -98,6 +103,17 @@ async function main() {
   t('login owner', true);
   const me = await owner.req('GET', '/api/auth/me');
   t('auth/me', me.status === 200 && !!me.json?.user?.email, JSON.stringify(me.json).slice(0, 80));
+  t(
+    'authenticated JSON responses are not cacheable',
+    (me.headers.get('cache-control') || '').includes('no-store'),
+    String(me.headers.get('cache-control')),
+  );
+  const originlessWrite = await fetch(`${BASE}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'nobody@example.invalid', password: 'invalid' }),
+  });
+  t('production rejects originless state-changing requests', originlessWrite.status === 403, String(originlessWrite.status));
 
   // ===== pages render =====
   await page(owner, '/dashboard', 'Revenue (30d)');
@@ -497,7 +513,10 @@ async function main() {
   for (let i = 0; i < 6; i++) {
     const r = await fetch(`${BASE}/api/auth/login`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        origin: new URL(BASE).origin,
+      },
       body: JSON.stringify({ email: bfEmail, password: 'wrong-password-1' }),
     });
     bfStatus = r.status;
