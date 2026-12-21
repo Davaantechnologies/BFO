@@ -58,7 +58,7 @@ Supabase initially reported 17 unindexed foreign keys. Migration `20261221004759
 - Supabase token refresh now clears cookies only on definitive invalid-token responses, preserves them through transient Auth failures, forwards rotated cookies to the current request and response, and sets private/no-store cache headers for authenticated requests.
 - Added unit tests for JWT-expiry parsing and refresh-window decisions, and included them in the package test script.
 
-**CI evidence (GitHub Actions run 50703446779):** dependency installation, TypeScript check, core unit tests, database schema application and tenant RLS regression have completed successfully. The production build was still running at the latest check. A second push-triggered verification run was also in progress. Treat the PR checks as incomplete until the production build and final workflow conclusion report success.
+**CI evidence (GitHub Actions run 50703593270):** the final completed `verify` and `smoke` jobs both succeeded. Verified steps include `npm ci`, TypeScript check, `npm test`, database schema application, tenant RLS regression SQL, production build, application startup/health check, disposable test-data seed and smoke tests. This is CI evidence on disposable PostgreSQL 16 services, not proof of a production cutover against the live Supabase project.
 
 ## 4. Remaining release blockers and exact operator actions
 
@@ -104,3 +104,35 @@ The app also retains an in-memory rate limiter. Before multi-instance production
 Existing records are retained. The current Auth migration has zero Auth identities and zero profile mappings, and one existing organisation has no active OWNER. The old `sessions` table and `password_hash` column remain in place as migration compatibility data; they must not be dropped until the full Auth cutover, backup and rollback window are proven.
 
 **Final decision: NOT PRODUCTION READY YET.** The tenant-aware database security layer is in place, JWT context plumbing and production startup guards exist in the code branch, and performance indexes have been applied. The remaining work requires secure operator-side provisioning (Auth identity, DB login secret, hosting secrets and backup environment) plus CI/staging validation. No production traffic has been switched and `main` has not been merged.
+
+
+## 6. Live re-audit and production gate update — 21 December 2026
+
+A fresh audit was run against the live project after the latest branch commits:
+
+| Control | Latest verified state |
+|---|---|
+| Public app tables | 26 |
+| RLS enabled | 26/26 |
+| RLS disabled | 0 |
+| RLS policies | 98, all 26 tables covered |
+| Policy target role | All 98 policies target `bfo_app` |
+| Tables missing a policy | 0 |
+| Supabase Security Advisor | 0 security lints |
+| Supabase Auth users | 0 |
+| Existing BFO user profiles | 5 |
+| Profiles linked to Auth UUID | 0 |
+| Organisations | 3 |
+| Organisations without an active OWNER | 1 |
+
+The `bfo_app` role remains `NOLOGIN`, `NOSUPERUSER`, and `NOBYPASSRLS`; it owns no public tables. It has table DML privileges only as filtered by its RLS policies, plus access to the private policy helpers. The production `postgres` role has `BYPASSRLS` and must not be used by the app. The Auth path is present in code, but no Auth identity has been provisioned and no existing BFO profile has been linked; therefore the Supabase Auth migration is not yet an operational cutover.
+
+An attempt to change the remaining `bfo_app` role attributes through the connected Supabase migration principal was rejected by PostgreSQL with insufficient role-alteration privilege. No role attributes or credentials were changed by that attempt. Keep the role `NOLOGIN` until a sufficiently privileged database owner provisions a strong password through an approved secret-management process. Do not work around this by using `postgres` or `service_role` as the app runtime.
+
+The connected Supabase organisation is currently on the **Free** plan. The current Supabase backup guide states that automatic daily backups are provided on Pro, Team and Enterprise, and recommends CLI logical dumps plus off-site copies for Free projects. BFO has no verified off-site dump/restore drill recorded. This checklist item therefore remains pending and release-blocking.
+
+The completed CI run is [GitHub Actions 50703593270](https://github.com/shriramdawange/BFO---BUSINESS-FINANCE-OS-by-DAVAN-TECHNOLOGIES/actions/runs/50703593270). Both CI jobs completed successfully, including the policy regression SQL and the disposable-app smoke test. Production Auth, `bfo_app` login, live database pool reuse, one organisation ownership recovery, and backup restoration remain unproven.
+
+### Release decision
+
+**NOT PRODUCTION READY. Do not deploy or merge this branch to production yet.** The database tenant security controls and code-level Auth/JWT path are implemented and CI-tested. The remaining gates are operator-side: create and confirm the approved founder Auth identity; safely provision the restricted DB login and server secret; verify real Auth-to-profile mapping and app-level tenant/role flows; resolve the organisation with no active OWNER; and complete off-site backup plus clean restore verification. No production deployment, DNS change, or data deletion was performed during this re-audit.
