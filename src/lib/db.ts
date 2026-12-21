@@ -105,9 +105,23 @@ function sslFromUrl(url: string): { rejectUnauthorized: boolean; ca?: string } |
   };
 }
 
+/**
+ * node-postgres replaces the supplied ssl object when SSL-related query
+ * parameters (including sslmode) remain in connectionString. Strip those
+ * parameters only after validating the original URL's TLS mode, then provide
+ * the CA and strict verification through the dedicated ssl option.
+ */
+function connectionStringWithoutSslOptions(url: string): string {
+  const parsed = new URL(url);
+  for (const key of ['sslmode', 'sslcert', 'sslkey', 'sslrootcert']) {
+    parsed.searchParams.delete(key);
+  }
+  return parsed.toString();
+}
+
 const pgPool: Pool | null = pgUrl
   ? new Pool({
-      connectionString: pgUrl,
+      connectionString: connectionStringWithoutSslOptions(pgUrl),
       max: Number(process.env.PG_POOL_MAX || 5),
       connectionTimeoutMillis: 15_000,
       idleTimeoutMillis: 30_000,
