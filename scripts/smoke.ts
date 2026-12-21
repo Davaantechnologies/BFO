@@ -37,6 +37,9 @@ class Client {
   ): Promise<{ status: number; json: any; text: string }> {
     const headers: Record<string, string> = {};
     if (this.cookie) headers.cookie = this.cookie;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) {
+      headers.origin = new URL(BASE).origin;
+    }
     if (body !== undefined) headers['content-type'] = 'application/json';
     const res = await fetch(`${BASE}${path}`, {
       method,
