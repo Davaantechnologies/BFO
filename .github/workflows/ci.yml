@@ -125,7 +125,10 @@ jobs:
             'invoice_items',(SELECT count(*) FROM public.invoice_items),
             'journal_entries',(SELECT count(*) FROM public.journal_entries),
             'journal_lines',(SELECT count(*) FROM public.journal_lines),
+            'journal_debits',(SELECT coalesce(sum(debit),0) FROM public.journal_lines),
+            'journal_credits',(SELECT coalesce(sum(credit),0) FROM public.journal_lines),
             'rls_enabled',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relrowsecurity),
+            'rls_forced',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relforcerowsecurity),
             'policies',(SELECT count(*) FROM pg_policies WHERE schemaname='public')
           )::text"
           source_audit="$(psql "$DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c "$audit_sql")"
