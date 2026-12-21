@@ -1,114 +1,106 @@
 # BFO — Security & Production Readiness Report
 
 **Audit date:** 21 December 2026  
-**Supabase:** `bfo-production` · `bkpwjmkihciwzacxghyj` · Mumbai · PostgreSQL 17.12  
+**Supabase project:** `bfo-production` · `bkpwjmkihciwzacxghyj` · ap-south-1 / Mumbai · PostgreSQL 17.12  
 **Git branch:** `security/supabase-auth-rls`  
-**Release decision:** **NOT APPROVED FOR PRODUCTION** — RLS foundation is implemented and tested; application authentication, runtime credentials, backup/restore and deployment remain incomplete.
+**Release decision: NOT APPROVED FOR PRODUCTION.** The tenant-isolation database layer is implemented. The app now has a Supabase Auth path and transaction-scoped JWT propagation, with additional refresh/startup hardening committed. A real production login cutover is still blocked by unprovisioned Auth identities, the non-login runtime role, missing operational backup/restore evidence, and unexecuted CI/staging validation.
 
-## Executive summary
+## 1. Current checklist
 
-The live database now has RLS enabled on all 26 public application tables, with 98 policies and a tenant-aware identity model. The remaining Security Advisor checks are clean. Policies are restricted to `bfo_app`, not the Supabase Data API roles. Tenant-scope tests using temporary identities verified same-tenant access, cross-tenant denial, child-row inheritance, and protection against manager self-escalation. All test identities and data were created inside transactions and rolled back.
-
-This is a **database security foundation**, not a completed Supabase Auth cutover. BFO's current source code still uses its custom `bfo_session` cookie, password hashes and direct PostgreSQL queries. The code does not yet verify Supabase Auth JWTs or set JWT claims transaction-locally. `bfo_app` is still `NOLOGIN`. Do not deploy the app using the owner connection or assume RLS is active for the current app runtime.
-
-## Workstream status
-
-| Workstream | Status | Evidence |
+| Workstream | Status | Current evidence |
 |---|---|---|
-| Enable RLS on all 26 tables | **DONE** | Live query: 26/26 enabled |
-| Tenant-aware RLS policies | **DONE — database layer** | 98 policies; 26 tables covered; Security Advisor clear |
-| Replace custom sessions with Supabase Auth | **PENDING** | App source still reads `bfo_session` |
-| Verified JWT context on every DB transaction | **PENDING** | No application transaction-context integration yet |
-| Secure `bfo_app` runtime login | **PENDING** | Role is non-superuser, no BYPASSRLS, but NOLOGIN |
-| Cross-tenant and role security tests | **DB POLICY TESTS PASS** | Same-tenant, cross-tenant, child rows, self-promotion and manager role-assignment tests |
-| Backup and restore verification | **PENDING** | No live-project dump/restore drill verified |
+| Enable RLS on all 26 tables | **DONE** | Live verification: 26/26 enabled, 0 disabled |
+| Tenant-aware RLS policies | **DONE** | Live verification: 98 policies across all 26 tables, targeted to `bfo_app` |
+| Replace custom sessions with Supabase Auth | **PARTIAL — cutover pending** | Branch supports Supabase Auth password login, server-side Auth user verification, logout and UUID-to-BFO profile mapping. Production startup refuses legacy custom auth. No Auth users or linked BFO profiles exist yet. |
+| Verified JWT context on every DB transaction | **IMPLEMENTED IN CODE — runtime proof pending** | Each standalone query and `tx()` transaction opens a DB transaction and sets verified subject/claims with transaction-local `set_config(..., true)`. Auth identity is verified with Supabase Auth before use. Cannot test as `bfo_app` until its login credential is provisioned. |
+| Secure `bfo_app` runtime login | **PARTIAL — LOGIN DISABLED** | `NOSUPERUSER`, `NOBYPASSRLS`; live role is still `NOLOGIN`. Password must be provisioned securely before enabling login and changing the host secret. |
+| Cross-tenant and role-based security tests | **DB POLICY TESTS PRESENT; APP E2E PENDING** | `supabase/tests/rls_tenant_isolation.sql` exercises two tenants and child rows. Previous branch report records its rolled-back database probes as passing. Current SQL connector cannot SET ROLE to `bfo_app`; full CI/staging runtime tests have not been run in this session. |
+| Backup and restore verification | **PENDING — RELEASE BLOCKER** | No production dump and clean-project restore drill has been executed or verified. |
 
-## 1. Live database changes completed
+## 2. Live database security state
 
-### RLS and policies
+The database was rechecked after the changes:
 
-- RLS is enabled on all 26 public application tables.
-- 98 RLS policies have been created.
-- All application policies are targeted at `bfo_app`.
-- `public.sessions` has an explicit deny-all policy for `bfo_app`; the old custom session store is not a supported target for the new runtime.
-- The `anon` and `authenticated` roles still have no `USAGE` on `public` and no application-table DML grants. The Data API is not required by the direct-`pg` application architecture.
-- Private helper functions live in the non-exposed `private` schema. Their EXECUTE grants are limited to `bfo_app`; their search path is fixed.
-- Policies use `auth.uid()` mapped through `public.users.auth_user_id`, active memberships, tenant roles and parent-row checks. Child `invoice_items`, `purchase_items` and `journal_lines` inherit scope from their parent records.
-- Manager membership changes cannot assign the `OWNER` role. Self-service profile policies cannot grant platform admin.
-
-### Auth schema groundwork
-
-- Added `public.users.auth_user_id` with a unique index and FK to `auth.users(id)`.
-- Added `organizations.created_by_user_id`; backfilled only where exactly one active OWNER membership existed. Existing ambiguous/unowned records were not guessed.
-- Added `private.bfo_bootstrap_founder(text)`. It accepts only the exact founder email after Supabase Auth email confirmation and only when no platform ADMIN already exists. It is not executable by PUBLIC.
-- No Supabase Auth users have been created and no BFO user has been mapped yet.
-
-### Verification results
-
-| Check | Live result |
+| Control | Verified result |
 |---|---:|
 | Public application tables | 26 |
 | RLS enabled | 26 |
 | RLS disabled | 0 |
 | RLS policies | 98 |
-| Security Advisor | No findings |
+| Security Advisor findings | 0 security findings |
 | Supabase Auth users | 0 |
-| BFO application users | 5 |
-| BFO users mapped to Supabase Auth | 0 |
-| Founder profile present | 0 |
-| Temporary RLS probe roles remaining | 0 |
-| Temporary RLS probe users remaining | 0 |
+| BFO profiles linked to Auth UUID | 0 |
+| Organisations without an active OWNER | 1 |
 
-Test cases executed inside rolled-back transactions:
-- Tenant A could read and insert its own customer rows.
-- Tenant A could not see, insert into, or update Tenant B's customer rows.
-- Tenant A could not see or update Tenant B's invoice items or journal lines.
-- A manager could not promote their own profile to platform ADMIN.
-- A manager could not assign another user the OWNER role, but could invite a STAFF member.
-- Probe users, probe organisations, probe rows and probe role were rolled back; post-test counts confirm none remain.
+All policies are scoped to the `bfo_app` database role. The Supabase Data API roles `anon` and `authenticated` have no public-schema usage or application-table DML grants; the current app architecture talks to Postgres directly, so no broad Data API access is being opened.
 
-## 2. Remaining application work — blocking
+RLS uses server-verified `auth.uid()` mapping through `public.users.auth_user_id`, active memberships, tenant roles and parent-row checks. The child tables `invoice_items`, `purchase_items` and `journal_lines` inherit organisation scope from their parent records, with cross-tenant relation checks on inserts/updates. Membership policies restrict role assignment and prevent users from granting themselves OWNER or platform-admin privileges.
 
-1. Replace custom login/logout with Supabase Auth password login, verified user lookup, secure refresh-token rotation and revocation.
-2. Map the verified Auth UUID to the BFO profile and invoke the one-time founder bootstrap after email confirmation.
-3. Set verified Supabase claims transaction-locally on **every** pooled PostgreSQL transaction. Never use session-level `SET` on pooled connections.
-4. Add a production runtime guard that refuses any DB role other than `bfo_app` and refuses roles with superuser or BYPASSRLS.
-5. Provision `bfo_app` LOGIN only after its strong password is safely stored in the hosting provider's secret store. Do not put it in source control, chat or browser variables.
-6. Disable public signups after founder bootstrap; use verified invitations. Add MFA for platform admin.
-7. Add end-to-end auth refresh, revoked-session, role matrix, cross-tenant API/IDOR and connection-pool claim-leak tests.
-8. Verify all existing admin and tenant routes under the new Auth identity and role model before deleting the old session table or password-hash column.
+Private RLS helpers reside in the non-exposed `private` schema, use an empty search path, and have no EXECUTE grant to PUBLIC. `bfo_app` has explicit EXECUTE. This limits the use of SECURITY DEFINER functions to the intended private policy helpers.
 
-## 3. Backup, infrastructure and deployment blockers
+The Supabase project role checks show:
+- `bfo_app`: `rolsuper=false`, `rolbypassrls=false`, `rolcanlogin=false`.
+- `postgres`: `rolbypassrls=true` and `rolcanlogin=true`; it must never be used by the application runtime.
+- `service_role`: `rolbypassrls=true`; it must never be exposed to the browser or used as the ordinary application connection.
 
-- Supabase organisation plan is currently **Free**. Supabase's current documentation states Free projects do not receive automatic daily backups; Pro includes seven days of daily backups. A live-project manual `pg_dump` and restore drill has not been run or verified.  
-  References: [Free plan backups](https://supabase.com/kb/faqs/platform/free-plan-backups) · [Database backups](https://supabase.com/docs/guides/platform/backups) · [Supabase pricing](https://supabase.com/pricing).
-- Vercel team `Quanta` is on **Hobby**. The BFO Vercel project does not exist. Vercel describes Hobby as personal/non-commercial and Pro as the commercial plan.  
-  References: [Vercel pricing](https://vercel.com/pricing) · [Hobby plan](https://vercel.com/docs/plans/hobby).
-- A protected staging/preview deployment, production environment secrets, log/alert review and rollback drill are not complete.
-- No domain or DNS changes have been made.
+### Performance migration
 
-## 4. Data state — deliberately preserved
+Supabase initially reported 17 unindexed foreign keys. Migration `20261221004759_bfo_fk_supporting_indexes` was successfully applied and recorded in Supabase migration history. It adds a supporting index for each reported foreign key. A fresh advisor pass no longer reports `unindexed_foreign_keys`; it reports the newly-created indexes as unused because they have not yet been exercised by production query traffic. Do not remove them solely on this immediate post-migration observation.
 
-Existing records were not deleted or reset. The latest audit found 5 BFO users, 3 organisations, 9 memberships, 17 customers, 25 products, 41 invoices and 24 purchases. Supabase Auth has 0 users. The requested founder email is not yet present in `public.users`.
+## 3. Application changes committed on the security branch
 
-One existing organisation has no active OWNER membership, so its ownership must be explicitly reconciled before any cleanup or tenant re-assignment.
+- Supabase Auth login verifies the access token against the Supabase Auth user endpoint before trusting its subject.
+- The BFO profile is resolved using `public.users.auth_user_id`; a one-time founder bootstrap exists for the configured founder email, only after email confirmation.
+- Logout calls Supabase Auth and clears the HttpOnly cookies.
+- Public registration is disabled in Supabase Auth mode; onboarding is invite-only during secure rollout.
+- The database layer applies verified Auth claims transaction-locally on every standalone statement and transaction, never with session-level SET on a pooled connection.
+- Production startup rejects the legacy auth provider, requires Supabase URL and publishable key, rejects production auto-migration, and verifies the current DB role is exactly `bfo_app` with TLS certificate validation.
+- Supabase token refresh now clears cookies only on definitive invalid-token responses, preserves them through transient Auth failures, forwards rotated cookies to the current request and response, and sets private/no-store cache headers for authenticated requests.
+- Added unit tests for JWT-expiry parsing and refresh-window decisions, and included them in the package test script.
 
-## 5. Git changes
+**Validation caveat:** source changes were committed on the security branch, but npm tests, typecheck and production build have not been executed in a checked-out build environment during this run. CI must run before merge or deployment. Do not interpret a source commit as a passing build.
 
-Working branch: `security/supabase-auth-rls`.
+## 4. Remaining release blockers and exact operator actions
 
-The branch contains the migration SQL sources and this report. `main` has not been changed or merged. The report does not claim that the application Auth migration, deployment or production sign-off is complete.
+### A. Complete Supabase Auth identity setup
+1. Create the founder identity in Supabase Auth using the authorised founder email and complete email confirmation.
+2. Sign in through the BFO Supabase Auth flow so the one-time founder mapping can link the verified Auth UUID to the BFO profile and provision platform ADMIN.
+3. Confirm the Auth UUID mapping, owner permissions and admin MFA/AAL2 before enabling customer invitations.
+4. Keep public signups disabled until the controlled invitation flow is ready.
 
-## 6. Production release gate
+No Auth user has been created by this work. No existing BFO user, organisation, membership, finance record, password hash or session row has been deleted.
 
-BFO may be marked production-ready only after all of the following are true:
+### B. Enable the restricted runtime DB login safely
+1. Generate a strong unique password in the hosting secret manager / secure password manager.
+2. Have a database owner set that password and enable LOGIN for `bfo_app`; never place the password in Git, chat, client environment variables or logs.
+3. Configure the server-side `DATABASE_URL` with the `bfo_app` username, `sslmode=require` or stronger, and set `PG_SSL_REJECT_UNAUTHORIZED=true`.
+4. Run the production startup check and exercise a pool-reuse test that proves claims do not leak between users/requests.
+5. Keep a separate migration-only owner credential outside the application runtime; set `BFO_DB_AUTO_MIGRATE=false`.
 
-- Supabase Auth replaces the custom sessions throughout the app.
-- The runtime runs as `bfo_app`, with no BYPASSRLS and per-transaction verified claims.
-- The founder is the sole platform ADMIN, email-confirmed and protected with MFA.
-- CI and staging tests pass for all tenant and role cases, including child records and pool reuse.
-- A manual backup has been restored into a clean project and data integrity (including debit/credit equality) verified; automated backups are enabled.
-- Vercel Pro (or another suitable commercial host) is configured with secrets, protected deployments, monitoring and a tested rollback.
-- Only then may old custom sessions be retired and demo-data cleanup be performed against a verified backup.
+This has deliberately not been enabled because no secure secret-manager destination or deployed BFO runtime has been provisioned. Enabling LOGIN without a controlled password/secret rotation and without an application cutover would create a credential that cannot safely be used.
 
-**No customer data, existing users, organisations or finance records were deleted. No database password was changed. No Vercel deployment or DNS change was made.**
+### C. Complete tenant and application tests
+- Run `npm test`, `npm run typecheck` and `npm run build` in CI.
+- Execute `supabase/tests/rls_tenant_isolation.sql` on a disposable staging project or controlled migration connection.
+- Add/execute route-level tests for revoked sessions, refresh-token rotation, cross-tenant IDOR, all four organisation roles, platform-admin routes and pool reuse.
+- Confirm every direct database entry point goes through the request-scoped transaction context, including background jobs and scheduled/queue workers. Workers must use explicit, narrowly-scoped service identities rather than fabricating a browser JWT subject.
+- Resolve the one organisation with no active OWNER through an authorised owner verification process. Do not guess ownership or attach it to the founder.
+
+### D. Prove backups and restore
+- Establish an automated backup plan with retention and off-project storage appropriate for financial data.
+- Produce a pre-cutover backup and restore it into a clean isolated project.
+- Verify row counts, constraints, indexes, foreign keys, RLS policies, user/org membership relationships, invoice totals and balanced journal entries after restore.
+- Record restore time, recovery point and recovery time. Do not call backups complete until the restore is actually verified.
+
+The database connector does not provide a production `pg_dump` artifact or a restore execution environment, so this drill has not been claimed as complete.
+
+### E. Hosting, monitoring and rollout
+The previous infrastructure audit found no BFO Vercel project and the available Vercel team was on Hobby. A paid commercial host plan, production secrets, protected staging, logs/alerts and rollback drill are still required. No deployment, DNS or domain change has been made.
+
+The app also retains an in-memory rate limiter. Before multi-instance production traffic, move rate limiting to a shared server-side store or enforce an equivalent shared limit at the edge/Auth gateway. Configure MFA for platform administrators and alerting for repeated login failures, auth errors, database connection saturation and denied cross-tenant access.
+
+## 5. Data preservation and release decision
+
+Existing records are retained. The current Auth migration has zero Auth identities and zero profile mappings, and one existing organisation has no active OWNER. The old `sessions` table and `password_hash` column remain in place as migration compatibility data; they must not be dropped until the full Auth cutover, backup and rollback window are proven.
+
+**Final decision: NOT PRODUCTION READY YET.** The tenant-aware database security layer is in place, JWT context plumbing and production startup guards exist in the code branch, and performance indexes have been applied. The remaining work requires secure operator-side provisioning (Auth identity, DB login secret, hosting secrets and backup environment) plus CI/staging validation. No production traffic has been switched and `main` has not been merged.
