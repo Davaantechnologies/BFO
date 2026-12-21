@@ -75,15 +75,34 @@ const txStore = new AsyncLocalStorage<TxHandle>();
 // Postgres connection (Supabase / any PG)
 // ---------------------------------------------------------------------------
 
-function sslFromUrl(url: string): { rejectUnauthorized: boolean } | undefined {
+/**
+ * Supabase's managed Postgres/pooler root CA must be supplied explicitly in
+ * serverless runtimes. The value is stored in Vercel as an encrypted PEM env
+ * var, never committed to the repository. Accept both real newlines and
+ * escaped \\n sequences so dashboard pasting remains reliable.
+ */
+function configuredSslCa(): string | undefined {
+  const value = process.env.PG_SSL_CA_CERT?.trim();
+  if (!value) return undefined;
+  return value
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n');
+}
+
+function sslFromUrl(url: string): { rejectUnauthorized: boolean; ca?: string } | undefined {
   const m = /[?&]sslmode=([a-z]+)/i.exec(url);
   if (!m) return undefined;
   const mode = m[1].toLowerCase();
   if (mode === 'disable' || mode === 'allow' || mode === 'prefer') return undefined;
-  // require / verify-ca / verify-full: Supabase pooler presents certs that
-  // need this in the Vercel/serverless runtime; toggle via PG_SSL_REJECT_UNAUTHORIZED=true.
-  const reject = process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false';
-  return { rejectUnauthorized: reject };
+
+  // With an explicit CA, Node verifies the presented chain and the pooler
+  // hostname while rejectUnauthorized remains true. Never disable verification.
+  const ca = configuredSslCa();
+  return {
+    ...(ca ? { ca } : {}),
+    rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false',
+  };
 }
 
 const pgPool: Pool | null = pgUrl
@@ -342,6 +361,16 @@ export async function assertRuntimeDatabaseRole(): Promise<void> {
   }
   if (process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'true') {
     throw new Error('BFO production must verify the PostgreSQL TLS certificate (PG_SSL_REJECT_UNAUTHORIZED=true)');
+  }
+  const sslCa = configuredSslCa();
+  if (
+    !sslCa ||
+    !sslCa.includes('-----BEGIN CERTIFICATE-----') ||
+    !sslCa.includes('-----END CERTIFICATE-----')
+  ) {
+    throw new Error(
+      'BFO production requires the Supabase root CA PEM in PG_SSL_CA_CERT; download it from Database Settings → SSL Configuration.',
+    );
   }
   const result = await requirePool().query(
     `SELECT session_user AS session_role, current_user AS role_name,
