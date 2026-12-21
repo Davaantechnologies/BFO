@@ -2,7 +2,6 @@ import { cookies } from 'next/headers';
 import { assertSameOrigin, err, json, readJson } from '@/lib/api';
 import {
   BFO_SUPABASE_ACCESS_COOKIE,
-  BFO_SUPABASE_REFRESH_COOKIE,
   setSupabaseSessionCookies,
   verifySupabaseAccessToken,
 } from '@/lib/supabase-auth';
