@@ -1,78 +1,118 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { BFO_SUPABASE_ACCESS_COOKIE, BFO_SUPABASE_REFRESH_COOKIE, getSupabaseAuthConfig } from './lib/supabase-auth-constants';
+import {
+  BFO_SUPABASE_ACCESS_COOKIE,
+  BFO_SUPABASE_REFRESH_COOKIE,
+  getSupabaseAuthConfig,
+} from './lib/supabase-auth-constants';
+import { shouldRefreshSupabaseAccessToken } from './lib/supabase-token';
 
-function tokenExpiry(token: string): number {
-  try {
-    const payload = token.split('.')[1];
-    if (!payload) return 0;
-    const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
-    const parsed = JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=')));
-    return Number(parsed.exp) || 0;
-  } catch {
-    return 0;
+/**
+ * Refresh Supabase Auth sessions before the access token expires.
+ *
+ * Middleware is not an authorization boundary. Server-side request handlers
+ * still validate the access token against Supabase Auth and then bind the
+ * verified subject transaction-locally for PostgreSQL RLS in lib/db.ts.
+ */
+export async function middleware(request: NextRequest): Promise<NextResponse> {
+  const accessToken = request.cookies.get(BFO_SUPABASE_ACCESS_COOKIE)?.value ?? null;
+  const refreshToken = request.cookies.get(BFO_SUPABASE_REFRESH_COOKIE)?.value ?? null;
+
+  const passThrough = NextResponse.next({ request });
+  if (accessToken || refreshToken) {
+    // Never allow a CDN/browser cache to replay one user's refreshed session
+    // or authenticated HTML to another user.
+    passThrough.headers.set('Cache-Control', 'private, no-store');
+    passThrough.headers.set('Pragma', 'no-cache');
   }
-}
 
-export async function middleware(request: NextRequest) {
-  if (process.env.BFO_AUTH_PROVIDER !== 'supabase') return NextResponse.next();
-
-  const accessToken = request.cookies.get(BFO_SUPABASE_ACCESS_COOKIE)?.value;
-  const refreshToken = request.cookies.get(BFO_SUPABASE_REFRESH_COOKIE)?.value;
-  if (!refreshToken) return NextResponse.next();
-
-  const exp = accessToken ? tokenExpiry(accessToken) : 0;
-  if (accessToken && exp > Math.floor(Date.now() / 1000) + 120) {
-    return NextResponse.next();
+  if (process.env.BFO_AUTH_PROVIDER !== 'supabase' ||
+      !refreshToken ||
+      !shouldRefreshSupabaseAccessToken(accessToken)) {
+    return passThrough;
   }
 
-  const config = getSupabaseAuthConfig();
-  if (!config) return NextResponse.next();
+  const authConfig = getSupabaseAuthConfig();
+  if (!authConfig) return passThrough;
 
   try {
-    const refreshResponse = await fetch(`${config.url}/auth/v1/token?grant_type=refresh_token`, {
-      method: 'POST',
-      headers: { apikey: config.publishableKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-      cache: 'no-store',
-    });
-    if (!refreshResponse.ok) {
-      const response = NextResponse.next();
-      response.cookies.delete(BFO_SUPABASE_ACCESS_COOKIE);
-      response.cookies.delete(BFO_SUPABASE_REFRESH_COOKIE);
-      return response;
+    const authResponse = await fetch(
+      `${authConfig.url}/auth/v1/token?grant_type=refresh_token`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: authConfig.publishableKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        cache: 'no-store',
+      },
+    );
+
+    if (!authResponse.ok) {
+      // Only a definitive invalid-session response clears cookies. Preserve
+      // them on network errors, rate limits and Auth 5xx responses.
+      if (authResponse.status === 400 || authResponse.status === 401) {
+        const expired = NextResponse.next({ request });
+        const cookieOptions = {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
+          sameSite: 'lax' as const,
+          path: '/',
+          maxAge: 0,
+        };
+        expired.cookies.set(BFO_SUPABASE_ACCESS_COOKIE, '', cookieOptions);
+        expired.cookies.set(BFO_SUPABASE_REFRESH_COOKIE, '', cookieOptions);
+        expired.headers.set('Cache-Control', 'private, no-store');
+        expired.headers.set('Pragma', 'no-cache');
+        return expired;
+      }
+      return passThrough;
     }
 
-    const session = await refreshResponse.json() as {
-      access_token?: string;
-      refresh_token?: string;
-      expires_in?: number;
+    const session = (await authResponse.json()) as {
+      access_token?: unknown;
+      refresh_token?: unknown;
+      expires_in?: unknown;
     };
-    if (!session.access_token || !session.refresh_token) {
-      const response = NextResponse.next();
-      response.cookies.delete(BFO_SUPABASE_ACCESS_COOKIE);
-      response.cookies.delete(BFO_SUPABASE_REFRESH_COOKIE);
-      return response;
+    if (typeof session.access_token !== 'string' ||
+        typeof session.refresh_token !== 'string') {
+      return passThrough;
     }
 
+    // Forward rotated credentials to Server Components and Route Handlers in
+    // this request as well as saving them in the browser response.
     request.cookies.set(BFO_SUPABASE_ACCESS_COOKIE, session.access_token);
     request.cookies.set(BFO_SUPABASE_REFRESH_COOKIE, session.refresh_token);
-    const response = NextResponse.next({ request });
+
+    const refreshed = NextResponse.next({ request });
     const secure = process.env.NODE_ENV === 'production';
-    response.cookies.set(BFO_SUPABASE_ACCESS_COOKIE, session.access_token, {
-      httpOnly: true, secure, sameSite: 'lax', path: '/',
-      maxAge: Math.max(60, Number(session.expires_in) || 3600),
+    const expiresIn = Number(session.expires_in);
+    refreshed.cookies.set(BFO_SUPABASE_ACCESS_COOKIE, session.access_token, {
+      httpOnly: true,
+      secure,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: Number.isFinite(expiresIn) ? Math.max(60, expiresIn) : 3600,
     });
-    response.cookies.set(BFO_SUPABASE_REFRESH_COOKIE, session.refresh_token, {
-      httpOnly: true, secure, sameSite: 'lax', path: '/',
+    refreshed.cookies.set(BFO_SUPABASE_REFRESH_COOKIE, session.refresh_token, {
+      httpOnly: true,
+      secure,
+      sameSite: 'lax',
+      path: '/',
       maxAge: 60 * 60 * 24 * 60,
     });
-    return response;
+    refreshed.headers.set('Cache-Control', 'private, no-store');
+    refreshed.headers.set('Pragma', 'no-cache');
+    return refreshed;
   } catch {
-    // Do not turn a transient Auth outage into a forged/unauthenticated session.
-    return NextResponse.next();
+    // A temporary Auth outage must not erase credentials. Protected DB access
+    // still fails closed because lib/supabase-auth.ts verifies access tokens.
+    return passThrough;
   }
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|api/health).*)'],
+  matcher: [
+    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$|api/health).*)',
+  ],
 };
