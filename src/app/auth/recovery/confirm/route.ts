@@ -2,11 +2,11 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getSupabaseAuthConfig } from '@/lib/supabase-auth-constants';
 import { verifySupabaseAccessToken, setSupabaseSessionCookies } from '@/lib/supabase-auth';
-import { BFO_PASSWORD_RECOVERY_COOKIE, PASSWORD_RECOVERY_TTL_SECONDS } from '@/lib/password-recovery';
+import { BFO_PASSWORD_RECOVERY_COOKIE, PASSWORD_RECOVERY_TTL_SECONDS, passwordRecoveryRedirectUrl } from '@/lib/password-recovery';
 import { ipRequestOverLimit } from '@/lib/rate-limit';
 
 function resetRedirect(requestUrl: string, reason?: string): NextResponse {
-  const destination = new URL('/reset-password', requestUrl);
+  const destination = new URL(passwordRecoveryRedirectUrl(requestUrl));
   if (reason) destination.searchParams.set('recovery', reason);
   const response = NextResponse.redirect(destination, { status: 303 });
   response.headers.set('Cache-Control', 'no-store, max-age=0');
