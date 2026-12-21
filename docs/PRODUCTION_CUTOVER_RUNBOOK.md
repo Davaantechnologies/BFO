@@ -46,8 +46,9 @@ The app must never connect as `postgres`, an owner role, or `service_role`.
    ALTER ROLE bfo_app WITH LOGIN PASSWORD '<GENERATE-AND-PASTE-SECRET-IN-PRIVILEGED-CONSOLE>';
    ```
 
-3. Store the runtime connection URI in the hosting provider's encrypted server-side secret store. It must connect directly as `bfo_app`, use TLS (`sslmode=require` or stronger), and set `PG_SSL_REJECT_UNAUTHORIZED=true`.
-4. Set the server environment:
+3. Store the runtime connection URI in the hosting provider's encrypted server-side secret store. For Vercel/serverless, use Supabase **Shared Pooler — Transaction mode** (port `6543`) with the custom runtime role username in the `bfo_app.<PROJECT_REF>` format shown in the Supabase Connect panel. Do not use the direct database endpoint for short-lived serverless traffic. For long-running persistent backends, use a direct connection or session-mode pooler as appropriate. Use TLS (`sslmode=require` or stronger) and set `PG_SSL_REJECT_UNAUTHORIZED=true`.
+4. For serverless deployments, start with `PG_POOL_MAX=1` (the code defaults to 5 if unset) and increase only after measuring connection use. The DB adapter uses unnamed `pg` queries and explicit transactions; it does not rely on session-level state, so transaction-mode pooling is compatible with its RLS claim context.
+5. Set the server environment:
    - `BFO_AUTH_PROVIDER=supabase`
    - `BFO_DB_AUTO_MIGRATE=false`
    - `DATABASE_URL=<bfo_app TLS connection URI>`
@@ -55,9 +56,9 @@ The app must never connect as `postgres`, an owner role, or `service_role`.
    - `NEXT_PUBLIC_SUPABASE_URL=<project URL>`
    - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key>`
    - `BFO_APP_ORIGIN=https://<exact production app origin>`
-5. Keep migration-owner credentials in a separate migration-only environment, never in the web application runtime.
-6. Deploy to staging and confirm startup accepts the direct `bfo_app` connection. The startup check now requires `session_user=current_user=bfo_app`, `LOGIN`, `NOINHERIT`, `NOSUPERUSER` and `NOBYPASSRLS`.
-7. Prove pool isolation with alternating requests from two tenants on the same small connection pool. A request without a verified Supabase Auth identity must see no tenant rows.
+6. Keep migration-owner credentials in a separate migration-only environment, never in the web application runtime.
+7. Deploy to staging and confirm startup accepts the direct `bfo_app` connection. The startup check now requires `session_user=current_user=bfo_app`, `LOGIN`, `NOINHERIT`, `NOSUPERUSER` and `NOBYPASSRLS`.
+8. Prove pool isolation with alternating requests from two tenants on the same small connection pool. A request without a verified Supabase Auth identity must see no tenant rows.
 
 Do not enable `bfo_app` LOGIN until a real secret-management destination is configured. The live role is intentionally still `NOLOGIN`.
 
@@ -113,6 +114,8 @@ sha256sum "$BACKUP_DIR/bfo-$stamp.tar.gz.age" > "$BACKUP_DIR/bfo-$stamp.tar.gz.a
 aws s3 cp "$BACKUP_DIR/bfo-$stamp.tar.gz.age" "s3://<OFFSITE-BACKUP-BUCKET>/bfo/"
 aws s3 cp "$BACKUP_DIR/bfo-$stamp.tar.gz.age.sha256" "s3://<OFFSITE-BACKUP-BUCKET>/bfo/"
 ```
+
+Important: Supabase's CLI dump excludes Supabase-managed schemas such as `auth` and `storage` by default. It is not, by itself, a complete recovery plan for future Auth identities or Storage objects. The live project currently has zero Auth users and zero Auth UUID mappings. Before provisioning Auth users, either enable platform-managed daily backups on an eligible plan, or add and test an approved Auth-user export/re-invitation recovery process. Do not manually recreate or overwrite Supabase-managed `auth` tables. Storage object bytes also require their own off-site backup if BFO begins storing files there.
 
 Set a daily schedule, encryption-key escrow, retention (minimum 30 daily, 12 monthly unless policy requires more), object versioning/immutability, least-privilege upload credentials and alerting on missed/failed backups. Keep the backup account separate from the application, GitHub and Supabase admin credentials.
 
