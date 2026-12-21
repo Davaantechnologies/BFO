@@ -65,7 +65,7 @@ class Client {
 async function login(email: string, password = 'demo123'): Promise<Client> {
   const c = new Client();
   const r = await c.req('POST', '/api/auth/login', { email, password });
-  if (r.status !== 200) throw new Error(`login failed for ${email}: ${r.status}`);
+  if (r.status !== 200) throw new Error(`login failed for ${email}: ${r.status} ${r.text.slice(0, 180)}`);
   return c;
 }
 
