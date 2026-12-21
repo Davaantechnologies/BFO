@@ -221,6 +221,10 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
   const outer = txStore.getStore();
   if (outer) return fn(); // nested tx → join the transaction already open on this context
   await ensurePgSchema();
+  // Verify the request identity before checking out a pooled DB connection.
+  // The verified claims are still applied transaction-locally immediately
+  // after BEGIN, so they cannot leak across pooled requests.
+  const rlsClaims = await resolveRlsJwtClaims();
   const client = await requirePool().connect();
   const handle: TxHandle = {
     query: (sql, args, kind) => pgRun(client, sql, args, kind),
@@ -232,7 +236,7 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
     return await txStore.run(handle, async () => {
       try {
         await client.query('BEGIN');
-        await setRlsJwtContext(client);
+        await setRlsJwtContext(client, rlsClaims);
       } catch (e) {
         throw dbErr(e);
       }
@@ -262,13 +266,21 @@ async function pgTx<T>(fn: () => Promise<T> | T): Promise<T> {
 // Unified execution
 // ---------------------------------------------------------------------------
 
-async function setRlsJwtContext(client: PoolClient): Promise<void> {
+type RlsJwtClaims = Record<string, string> | null;
+
+/** Verify the caller before reserving a database connection. */
+async function resolveRlsJwtClaims(): Promise<RlsJwtClaims> {
+  if (process.env.BFO_AUTH_PROVIDER !== 'supabase') return null;
+  return getRequestJwtClaims();
+}
+
+/** Apply only server-verified claims, scoped to the active transaction. */
+async function setRlsJwtContext(client: PoolClient, claims: RlsJwtClaims): Promise<void> {
   if (process.env.BFO_AUTH_PROVIDER !== 'supabase') {
     await client.query("SELECT set_config('request.jwt.claims', '{}', true)");
     await client.query("SELECT set_config('request.jwt.claim.sub', '', true)");
     return;
   }
-  const claims = await getRequestJwtClaims();
   const payload = JSON.stringify(claims ?? {});
   await client.query("SELECT set_config('request.jwt.claims', $1, true)", [payload]);
   await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [claims?.sub ?? '']);
@@ -279,10 +291,11 @@ async function execute(sql: string, args: unknown[], kind: 'get' | 'all' | 'run'
     const inTx = txStore.getStore();
     if (inTx) return await inTx.query(sql, args, kind);
     await ensurePgSchema();
+    const rlsClaims = await resolveRlsJwtClaims();
     const client = await requirePool().connect();
     try {
       await client.query('BEGIN');
-      await setRlsJwtContext(client);
+      await setRlsJwtContext(client, rlsClaims);
       const result = await pgRun(client, sql, args, kind);
       await client.query('COMMIT');
       return result;
@@ -302,10 +315,11 @@ async function execSql(sql: string): Promise<void> {
     const inTx = txStore.getStore();
     if (inTx) return await inTx.exec(sql);
     await ensurePgSchema();
+    const rlsClaims = await resolveRlsJwtClaims();
     const client = await requirePool().connect();
     try {
       await client.query('BEGIN');
-      await setRlsJwtContext(client);
+      await setRlsJwtContext(client, rlsClaims);
       await client.query(sql);
       await client.query('COMMIT');
     } catch (e) {
