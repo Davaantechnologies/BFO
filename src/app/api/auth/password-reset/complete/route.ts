@@ -64,8 +64,17 @@ export async function POST(req: Request) {
       return err('We could not update your password. Please request a fresh reset link and try again.', 400);
     }
 
-    // End the recovery session after a successful change. The user must sign
-    // in again with the new password; the one-time recovery marker is removed.
+    // Revoke other active sessions after a credential reset where Supabase
+    // permits global sign-out, then always clear this browser's local cookies.
+    try {
+      await fetch(`${config.url}/auth/v1/logout?scope=global`, {
+        method: 'POST',
+        headers: { apikey: config.publishableKey, Authorization: `Bearer ${accessToken}` },
+        cache: 'no-store',
+      });
+    } catch {
+      // The password is already updated; local sign-out below still completes.
+    }
     await signOutSupabaseToken(accessToken);
     jar.delete(BFO_PASSWORD_RECOVERY_COOKIE);
     return json({ ok: true, message: 'Your password has been updated. Sign in with your new password.' });
