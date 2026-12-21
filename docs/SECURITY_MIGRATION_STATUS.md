@@ -3,7 +3,7 @@
 **Audit date:** 21 December 2026  
 **Supabase project:** `bfo-production` · `bkpwjmkihciwzacxghyj` · ap-south-1 / Mumbai · PostgreSQL 17.12  
 **Git branch:** `security/supabase-auth-rls`  
-**Release decision: NOT APPROVED FOR PRODUCTION.** The tenant-isolation database layer is implemented. The app now has a Supabase Auth path and transaction-scoped JWT propagation, with additional refresh/startup hardening committed. A real production login cutover is still blocked by unprovisioned Auth identities, the non-login runtime role, missing operational backup/restore evidence, and unexecuted CI/staging validation.
+**Release decision: NOT APPROVED FOR PRODUCTION.** The tenant-isolation database layer is implemented and CI verification/smoke jobs pass. The app has a Supabase Auth path and transaction-scoped JWT propagation, with refresh/startup hardening committed. Production cutover remains blocked by unprovisioned Auth identities, the non-login runtime role, missing operational backup/restore evidence, and live production-like Auth/DB runtime validation.
 
 ## 1. Current checklist
 
@@ -80,8 +80,8 @@ No Auth user has been created by this work. No existing BFO user, organisation, 
 This has deliberately not been enabled because no secure secret-manager destination or deployed BFO runtime has been provisioned. Enabling LOGIN without a controlled password/secret rotation and without an application cutover would create a credential that cannot safely be used.
 
 ### C. Complete tenant and application tests
-- Run `npm test`, `npm run typecheck` and `npm run build` in CI.
-- Execute `supabase/tests/rls_tenant_isolation.sql` on a disposable staging project or controlled migration connection.
+- CI verification and smoke jobs passed on 21 December 2026, including `npm test`, `npm run typecheck`, `npm run build`, `supabase/tests/rls_tenant_isolation.sql` on disposable PostgreSQL, and application smoke tests. Preserve these required checks on every pull request.
+- Still execute production-like Auth/RLS tests against a staging Supabase project using the actual `bfo_app` login role, including session revocation, refresh-token rotation, cross-tenant IDOR, all four organisation roles, platform-admin routes and DB pool reuse.
 - Add/execute route-level tests for revoked sessions, refresh-token rotation, cross-tenant IDOR, all four organisation roles, platform-admin routes and pool reuse.
 - Confirm every direct database entry point goes through the request-scoped transaction context, including background jobs and scheduled/queue workers. Workers must use explicit, narrowly-scoped service identities rather than fabricating a browser JWT subject.
 - Resolve the one organisation with no active OWNER through an authorised owner verification process. Do not guess ownership or attach it to the founder.
@@ -103,7 +103,7 @@ The app also retains an in-memory rate limiter. Before multi-instance production
 
 Existing records are retained. The current Auth migration has zero Auth identities and zero profile mappings, and one existing organisation has no active OWNER. The old `sessions` table and `password_hash` column remain in place as migration compatibility data; they must not be dropped until the full Auth cutover, backup and rollback window are proven.
 
-**Final decision: NOT PRODUCTION READY YET.** The tenant-aware database security layer is in place, JWT context plumbing and production startup guards exist in the code branch, and performance indexes have been applied. The remaining work requires secure operator-side provisioning (Auth identity, DB login secret, hosting secrets and backup environment) plus CI/staging validation. No production traffic has been switched and `main` has not been merged.
+**Final decision: NOT PRODUCTION READY YET.** The tenant-aware database security layer is in place, JWT context plumbing and production startup guards exist in the code branch, and performance indexes have been applied. The remaining work requires secure operator-side provisioning (Auth identity, DB login secret, hosting secrets and backup environment) plus production-like staging validation. No production traffic has been switched and `main` has not been merged.
 
 
 ## 6. Live re-audit and production gate update — 21 December 2026
