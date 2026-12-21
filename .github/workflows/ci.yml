@@ -127,6 +127,7 @@ jobs:
             'journal_lines',(SELECT count(*) FROM public.journal_lines),
             'journal_debits',(SELECT coalesce(sum(debit),0) FROM public.journal_lines),
             'journal_credits',(SELECT coalesce(sum(credit),0) FROM public.journal_lines),
+            'unbalanced_journal_entries',(SELECT count(*) FROM (SELECT entry_id FROM public.journal_lines GROUP BY entry_id HAVING coalesce(sum(debit),0)<>coalesce(sum(credit),0)) q),
             'rls_enabled',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relrowsecurity),
             'rls_forced',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relforcerowsecurity),
             'policies',(SELECT count(*) FROM pg_policies WHERE schemaname='public')
