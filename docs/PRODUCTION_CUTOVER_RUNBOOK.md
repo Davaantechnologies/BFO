@@ -1,0 +1,142 @@
+# BFO Production Cutover Runbook
+
+**Release status:** blocked until every required gate below has evidence.  
+**Scope:** Supabase Auth, tenant RLS, runtime database role, backups and recovery.  
+**Safety:** perform identity and credential operations in Supabase Dashboard / approved secret manager. Never put passwords, publishable/private API keys, database URIs or backup keys in Git, tickets or chat.
+
+## 1. Current live baseline
+
+- Supabase project: `bfo-production` (`bkpwjmkihciwzacxghyj`), Mumbai, PostgreSQL 17.
+- Public application tables: 26; RLS enabled and forced on 26/26.
+- Tenant RLS policies: 98 across all 26 tables, all targeted to `bfo_app`.
+- Security Advisor: zero security findings at the latest audit.
+- `bfo_app`: `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`.
+- Supabase Auth identities: 0; linked BFO profiles: 0; existing BFO profiles: 5.
+- One existing organisation has no active OWNER and requires an authorised ownership review.
+- Supabase organisation currently uses the Free plan. Production backup and restore proof is not complete.
+
+The old `sessions` table and legacy password hashes are retained as rollback/migration data. Production startup rejects the legacy custom-session provider. Do not drop the old data until all users have moved and the rollback window is closed.
+
+## 2. Supabase Auth cutover
+
+1. In Supabase Authentication settings, keep public sign-ups disabled, enable email confirmation, configure a trusted SMTP provider and set a short OTP lifetime.
+2. Create/invite the founder identity from Authentication using the authorised founder email. Complete email confirmation before the first BFO login. The one-time founder bootstrap links that verified Supabase Auth UUID to the matching BFO profile and grants the initial platform ADMIN. Do not create an ADMIN by editing user metadata or by manually changing an email.
+3. For every other existing BFO user, invite the user through a controlled Supabase Auth admin workflow. Match the confirmed Auth email to exactly one existing `public.users.email` row and set `public.users.auth_user_id` to the verified Auth UUID using an authorised database-owner operation. Verify each mapping is unique and the user has only the intended active organisation memberships.
+4. Do not copy BFO `password_hash` values into Supabase Auth. Users must accept their invitation and set/reset their password through Supabase Auth.
+5. Before enabling invitations for customers, configure MFA/AAL2 for platform administrators and test sign-in, sign-out, refresh-token rotation, email confirmation, suspended-user denial and account revocation.
+
+Useful read-only reconciliation query:
+
+```sql
+SELECT id, email, status, auth_user_id
+FROM public.users
+ORDER BY lower(email);
+```
+
+For each user, verify there is exactly one Auth UUID mapping and no email mismatch. Do not run a bulk mapping based on unverified or guessed identities.
+
+## 3. Runtime database role and secrets
+
+The app must never connect as `postgres`, an owner role, or `service_role`.
+
+1. Generate a long unique password in the approved password manager / secret manager.
+2. Have a database administrator with sufficient role-alteration privileges enable login for `bfo_app` and set its password. Use the SQL template below only in the privileged database console; replace the placeholder locally and never commit the actual value:
+
+   ```sql
+   ALTER ROLE bfo_app WITH LOGIN PASSWORD '<GENERATE-AND-PASTE-SECRET-IN-PRIVILEGED-CONSOLE>';
+   ```
+
+3. Store the runtime connection URI in the hosting provider's encrypted server-side secret store. It must connect directly as `bfo_app`, use TLS (`sslmode=require` or stronger), and set `PG_SSL_REJECT_UNAUTHORIZED=true`.
+4. Set the server environment:
+   - `BFO_AUTH_PROVIDER=supabase`
+   - `BFO_DB_AUTO_MIGRATE=false`
+   - `DATABASE_URL=<bfo_app TLS connection URI>`
+   - `PG_SSL_REJECT_UNAUTHORIZED=true`
+   - `NEXT_PUBLIC_SUPABASE_URL=<project URL>`
+   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key>`
+   - `BFO_APP_ORIGIN=https://<exact production app origin>`
+5. Keep migration-owner credentials in a separate migration-only environment, never in the web application runtime.
+6. Deploy to staging and confirm startup accepts the direct `bfo_app` connection. The startup check now requires `session_user=current_user=bfo_app`, `LOGIN`, `NOINHERIT`, `NOSUPERUSER` and `NOBYPASSRLS`.
+7. Prove pool isolation with alternating requests from two tenants on the same small connection pool. A request without a verified Supabase Auth identity must see no tenant rows.
+
+Do not enable `bfo_app` LOGIN until a real secret-management destination is configured. The live role is intentionally still `NOLOGIN`.
+
+## 4. Security regression checks
+
+Run these on every change and again against a staging Supabase project using the actual `bfo_app` runtime login:
+
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run build
+psql "$STAGING_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls_tenant_isolation.sql
+npm run smoke
+```
+
+The regression suite covers cross-tenant reads, inserts, updates, deletes, child-row ownership, same-tenant product/account references, and manager attempts to grant OWNER. The app RBAC suite covers role-level capabilities. The request-origin suite rejects originless writes in production and forwarded-header spoofing. CI also performs an isolated Postgres backup/restore round trip.
+
+Before release, additionally test:
+- User A cannot read, mutate, delete or infer User B's tenant records through guessed IDs.
+- STAFF, MANAGER, OWNER and ACCOUNTANT have the intended API and database permissions.
+- Managers cannot promote themselves or another user to OWNER.
+- Revoked/suspended users and expired/replayed refresh tokens are rejected.
+- No background worker fabricates a browser JWT subject; workers use explicitly scoped service identities.
+- Authenticated JSON/API responses are not cacheable by browser/CDN intermediaries.
+- Database connection-pool reuse never leaks a prior request's JWT claims.
+
+## 5. Backup and restore plan
+
+The current Supabase Free plan does not include automatic daily database backups. Supabase recommends regular CLI logical dumps and off-site copies for Free projects. The commands below follow the Supabase CLI backup workflow; the CLI runs a Supabase-aware `pg_dump` and excludes managed schemas such as `auth` and `storage`.
+
+Run from a controlled backup host with the Supabase CLI, Docker, `psql` and an approved encrypted off-site destination configured:
+
+```bash
+set -euo pipefail
+: "${SUPABASE_DB_URL:?Set database connection URI in secret store}"
+: "${BACKUP_DIR:?Set secure backup directory}"
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+supabase db dump --db-url "$SUPABASE_DB_URL" -f "$BACKUP_DIR/roles-$stamp.sql" --role-only
+supabase db dump --db-url "$SUPABASE_DB_URL" -f "$BACKUP_DIR/schema-$stamp.sql"
+supabase db dump --db-url "$SUPABASE_DB_URL" -f "$BACKUP_DIR/data-$stamp.sql" --use-copy --data-only
+
+# Encrypt the complete set before moving it off the backup host.
+tar -C "$BACKUP_DIR" -czf "$BACKUP_DIR/bfo-$stamp.tar.gz" \
+  "roles-$stamp.sql" "schema-$stamp.sql" "data-$stamp.sql"
+age -r "$BACKUP_AGE_RECIPIENT" -o "$BACKUP_DIR/bfo-$stamp.tar.gz.age" "$BACKUP_DIR/bfo-$stamp.tar.gz"
+sha256sum "$BACKUP_DIR/bfo-$stamp.tar.gz.age" > "$BACKUP_DIR/bfo-$stamp.tar.gz.age.sha256"
+
+# Copy the encrypted artifact and checksum to a separate, access-controlled account/bucket.
+aws s3 cp "$BACKUP_DIR/bfo-$stamp.tar.gz.age" "s3://<OFFSITE-BACKUP-BUCKET>/bfo/"
+aws s3 cp "$BACKUP_DIR/bfo-$stamp.tar.gz.age.sha256" "s3://<OFFSITE-BACKUP-BUCKET>/bfo/"
+```
+
+Set a daily schedule, encryption-key escrow, retention (minimum 30 daily, 12 monthly unless policy requires more), object versioning/immutability, least-privilege upload credentials and alerting on missed/failed backups. Keep the backup account separate from the application, GitHub and Supabase admin credentials.
+
+### Restore drill
+
+1. Create or reserve an isolated recovery project; never restore over production for a drill.
+2. Download an encrypted backup, verify its SHA-256 checksum, decrypt it in the recovery environment and unpack it.
+3. Restore roles, schema and data using the Supabase restore guide. Revoke broad default `anon` / `authenticated` privileges before schema restore, and reset custom-role passwords after restore—Supabase dumps do not include custom-role passwords.
+4. Reapply the RLS migrations if the restore target does not include them; verify all 26 tables have both RLS enabled and forced, and that tenant policies are present.
+5. Verify profile/org/membership counts, invoice and purchase totals, journal line totals, balanced journal entries, foreign keys, indexes and Auth/user mappings.
+6. Record backup timestamp, restore timestamp, RPO, RTO, row-count comparison, test evidence and issues. A backup is not considered verified until this succeeds.
+
+The GitHub Actions restore rehearsal tests a disposable CI Postgres database only. It is not a backup of the live Supabase project and does not satisfy the production restore gate.
+
+## 6. Go-live checklist
+
+- [ ] Founder Auth identity created, email confirmed, mapped and MFA-protected.
+- [ ] All existing BFO accounts have verified Auth UUID mappings and invitations accepted.
+- [ ] The organisation without an active OWNER is reconciled by an authorised owner.
+- [ ] `bfo_app` login password is provisioned in a secret manager and direct runtime connection passes startup checks.
+- [ ] Staging Auth, RLS, RBAC, IDOR and pooled-connection tests pass using `bfo_app`.
+- [ ] Encrypted daily off-site backup is scheduled, monitored and retained.
+- [ ] Clean-project restore drill is successful and RPO/RTO are recorded.
+- [ ] Production hosting secrets, monitoring, alerts, rollback and incident access are configured.
+- [ ] CI verify, smoke and backup/restore rehearsal all pass for the exact PR commit.
+
+**Do not merge/deploy to production until every box is checked.**
