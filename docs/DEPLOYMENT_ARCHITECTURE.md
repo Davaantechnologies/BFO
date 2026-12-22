@@ -1,63 +1,80 @@
-# BFO — Deployment Architecture & Hosting Selection
+# BFO — Deployment Architecture & Hosting Readiness
 
-*Evaluated 2026-12-19 from the current GitHub Student Developer Pack offers
-and BFO's actual requirements. No purchase or credit consumption has been made.*
+**Re-audited:** 22 December 2026
 
-## Requirements for BFO hosting
+## Current deployment architecture
 
-- Next.js 15 / Node22 runtime, `npm ci && npm run build && npm start`
-- Custom domain + SSL for `gensolutions.in` (later — founder go-signal)
-- Env vars for secrets; outbound HTTPS to Supabase Mumbai, OpenRouter, Cloudinary
-- Persistent filesystem **not** required (all state lives in Supabase/Cloudinary)
-- ~512 MB RAM is enough for the pilot (build happens at deploy; runtime is I/O bound)
-- **Commercial use must be permitted** (this is a business product)
+BFO is a Next.js 15 / React 19 application deployed through Vercel's Git integration.
 
-## Provider comparison (Student Pack)
-
-| Option | Offer | Commercial use | Fit for BFO | Verdict |
-|---|---|---|---|---|
-| **Heroku (Student)** | $13/mo for 24 months (~$312 credits), Basic dyno $7/mo, Eco $5/mo (sleeps) | Permitted on paid dynos | Full Node support, custom domain + SSL, config vars, logs; DB stays on Supabase (no need to spend credits on Heroku Postgres) | **Selected for staging & pilot** — Basic (never Eco: merchants must not hit a sleeping dyno) |
-| Azure for Students | $100 /12 months, no card | Programme targets education/research/testing — **not** intended for commercial SaaS | Would work technically (VM) but terms risk | Rejected for production; acceptable only for non-production experiments |
-| Vercel (connected app) | Hobby free / Pro $20 | Hobby is not appropriate for commercial SaaS at scale; Pro is real money | Excellent Next.js fit, but no student credit path here | Future option when budget allows — not part of student-credit plan |
-| Supabase (current) | Free: 500 MB DB, pauses after ~1 wk idle | Fine for dev/staging with synthetic data | **Database only** — never the app host | Keep Free for dev; **Pro ($25/mo) required before real customer data** (backups, no pause) |
-
-## Selected architecture
-
+```text
+Developer push / merged PR
+          |
+          v
+GitHub main
+  - source code
+  - schema + migrations
+  - GitHub Actions CI
+          |
+          v
+Vercel build
+  - Node.js 24.x
+  - npm ci
+  - next build
+          |
+          v
+Vercel Production deployment
+  - Next.js pages + Route Handlers
+  - server-side secrets / env vars
+  - HTTPS + CDN
+          |
+          | verified TLS + Supavisor transaction pooler
+          v
+Supabase PostgreSQL 17.12 (Mumbai)
+  - restricted bfo_app connection role
+  - 26/26 tables RLS-enabled and FORCE RLS
+  - 98 policies
 ```
-gensolutions.in ──► Heroku Basic dyno ($7/mo from student credits)
-                       │  Next.js production server (Node 22.x)
-                       │  env: DATABASE_URL (bfo_app), secrets
-                       ├────────► Supabase PostgreSQL — Mumbai (DB only)
-                       ├────────► Cloudinary (images, when configured)
-                       └────────► OpenRouter (AI, optional)
-GitHub Actions ───────► CI on every push (typecheck → unit → build → smoke)
-```
 
-Staging = this exact stack with **synthetic data only**. Production = same
-stack after the readiness checklist is all-PASS and the founder gives the
-deploy go-signal.
+## Verified live state
 
-## Cost estimate (pilot phase)
+| Item | Current state |
+|---|---|
+| GitHub repository | shriramdawange/BFO---BUSINESS-FINANCE-OS-by-DAVAN-TECHNOLOGIES |
+| Production branch | main |
+| Framework/runtime | Next.js 15.5.29 / Node.js 24.x |
+| Vercel project | bfo-davan-prod |
+| Production domain | Default Vercel domain bfo-davan-prod.vercel.app |
+| Production deployments | Latest merged release from PR #24 marked READY |
+| Database | Supabase PostgreSQL 17.12, Mumbai |
+| Runtime DB role | bfo_app; TLS root CA validation required |
+| Liveness | GET /api/health |
+| Readiness | GET /api/ready (must pass before authenticated operations) |
 
-| Item | Cost | Notes |
-|---|---|---|
-| Heroku Basic dyno | $7/mo | Covered by student credits ($312 total over 24 months; unused credit does not roll over monthly) |
-| Supabase Free | $0 | Dev/staging; **not** for real customer data |
-| Supabase Pro | $25/mo | **Required before commercial launch** (daily backups, no auto-pause) — founder approval needed |
-| Cloudinary Free | $0 | ~25 GB storage/transform limits — fine for pilot |
-| OpenRouter AI | pay-per-use | Optional; disable (no key) to run at $0 |
-| Domain `gensolutions.in` | already owned | — |
-| **Pilot total** | **$0/mo out-of-pocket** (credits + free tiers) | **Commercial start: ~$32/mo** (Heroku Basic + Supabase Pro) |
+## Hosting eligibility and cost gate
 
-Hard constraints honoured: no GPU/AI VM, no separate database server, no
-purchase made, no student credits consumed without approval.
+The connected Vercel team is on Hobby. Vercel's current Terms state that Hobby is for personal or non-commercial use; BFO is a commercial SaaS product. Move to an eligible commercial plan or another commercially permitted host before using this deployment for real customer business data. Do not treat a green build or a READY deployment as approval for commercial use.
 
-## Resource requirements
+Supabase is currently Free. The Free plan has no automatic daily backups; Supabase recommends manual CLI exports and offsite backups. Paid Pro includes daily backups retained for seven days. Any upgrade or provider spend requires founder approval.
 
-- Dyno: Basic-1x (512 MB) — build step runs in a separate build phase; watch
-  memory during first deploy (runbook has the check).
-- Database: stays on Supabase Mumbai (region `ap-south-1`) — <5 ms app↔DB when
-  app is deployed in a nearby region; Heroku has no Mumbai region, so choose
-  the closest available (Oregon/Virginia ≈150–200 ms to Mumbai) — acceptable
-  for a pilot; revisit if latency matters (e.g. Vercel ap-south-1 later).
-- Scaling path: Heroku standard dynos → Supabase Pro compute — no re-architecture.
+## Environments and secrets
+
+- Production: Vercel Production environment currently contains the Supabase URL/publishable key, fixed app origin, encrypted DATABASE_URL, encrypted PG_SSL_CA_CERT, PG_SSL_REJECT_UNAUTHORIZED=true, pool size and demo/destructive-seed guards.
+- Preview: a separate Preview Supabase/database secret set is not provisioned; do not use production data/secrets as a substitute for staging.
+- Never expose DATABASE_URL, the Supabase root CA, or any future Supabase secret/service key through NEXT_PUBLIC_*.
+- Use separate projects/credentials for staging and production before accepting customer data.
+
+## Remaining launch gates
+
+1. **Commercial hosting:** move from Vercel Hobby to an eligible commercial plan/host.
+2. **Custom domain:** choose the BFO hostname, configure DNS and SSL, then verify public access and Vercel deployment protection.
+3. **Staging:** create a separate Supabase staging project and configure Preview env vars.
+4. **Database credential:** rotate bfo_app to a unique high-entropy secret and update Supabase/Vercel together.
+5. **Backups:** scheduled encrypted offsite logical backups plus a verified clean restore.
+6. **Auth operations:** configure Supabase recovery email/SMTP, link the founder profile, and implement secure Auth Admin invitations.
+7. **Storage and integrations:** configure Cloudinary or another object store; separately decide OCR and AI providers.
+8. **Payments:** choose a payment provider, implement checkout and signature-verified webhooks. Customer self-service plan changes remain disabled until that is live.
+9. **External verification:** test /api/health and /api/ready in a real browser against the canonical production domain.
+
+## Release rule
+
+A Vercel build marked READY means code deployment succeeded. It does not prove database readiness, commercial plan eligibility, email delivery, backup recoverability, subscription collection or end-to-end merchant workflows. BFO is deployed, but it is not yet cleared for commercial customer data or payment collection.

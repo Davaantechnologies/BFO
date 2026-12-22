@@ -5,6 +5,7 @@ import { normalizePlan } from '@/lib/plans';
 import { newId, newToken, hashPassword } from '@/lib/crypto';
 import { checkStaffSeat } from '@/lib/plans';
 import { writeAudit } from '@/lib/audit';
+import { hasRequiredAuthIdentity, SUPABASE_AUTH_INVITE_NOT_READY } from '@/lib/member-provisioning';
 
 const MEMBER_ROLES = ['OWNER', 'MANAGER', 'STAFF', 'ACCOUNTANT'];
 
@@ -54,10 +55,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!MEMBER_ROLES.includes(role)) return err('Role must be OWNER, MANAGER, STAFF or ACCOUNTANT', 422);
   if (!name) name = email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
-  const existingUser = await db.prepare(`SELECT id, name, email, status FROM users WHERE lower(email) = ?`).get(email) as
-    | { id: string; name: string; email: string; status: string }
+  const existingUser = await db.prepare(`SELECT id, name, email, status, auth_user_id FROM users WHERE lower(email) = ?`).get(email) as
+    | { id: string; name: string; email: string; status: string; auth_user_id?: string | null }
     | undefined;
   if (existingUser?.status === 'SUSPENDED') return err('This account is suspended. Reactivate it before adding it to a tenant.', 422);
+  if (!hasRequiredAuthIdentity(process.env.BFO_AUTH_PROVIDER, existingUser)) {
+    return err(SUPABASE_AUTH_INVITE_NOT_READY, 503, { code: 'SUPABASE_AUTH_INVITE_NOT_READY' });
+  }
 
   const seatError = await checkStaffSeat(id);
   if (seatError) return err(seatError, 402, { code: 'PLAN_LIMIT' });

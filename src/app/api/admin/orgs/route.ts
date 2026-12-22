@@ -5,6 +5,7 @@ import { newId, newToken, hashPassword } from '@/lib/crypto';
 import { normalizePlan } from '@/lib/plans';
 import { ensureAccounts } from '@/lib/accounting';
 import { writeAudit } from '@/lib/audit';
+import { hasRequiredAuthIdentity, SUPABASE_AUTH_INVITE_NOT_READY } from '@/lib/member-provisioning';
 
 /**
  * GET /api/admin/orgs?q=&status= — every tenant with operational rollups.
@@ -61,9 +62,12 @@ export async function POST(req: Request) {
   if (!Number.isInteger(trialDays) || trialDays < 0 || trialDays > 365) return err('Trial days must be between 0 and 365', 422);
 
   const existingOwner = (await db.prepare(
-    `SELECT id, name, email, status FROM users WHERE lower(email) = ?`,
-  ).get(ownerEmail)) as { id: string; name: string; email: string; status: string } | undefined;
+    `SELECT id, name, email, status, auth_user_id FROM users WHERE lower(email) = ?`,
+  ).get(ownerEmail)) as { id: string; name: string; email: string; status: string; auth_user_id?: string | null } | undefined;
   if (existingOwner?.status === 'SUSPENDED') return err('The selected owner account is suspended. Reactivate it first.', 422);
+  if (!hasRequiredAuthIdentity(process.env.BFO_AUTH_PROVIDER, existingOwner)) {
+    return err(SUPABASE_AUTH_INVITE_NOT_READY, 503, { code: 'SUPABASE_AUTH_INVITE_NOT_READY' });
+  }
 
   const ownerId = existingOwner?.id ?? newId('usr');
   const ownerName = existingOwner?.name ?? (ownerNameInput || ownerEmail.split('@')[0]).replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());

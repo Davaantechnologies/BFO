@@ -173,3 +173,12 @@ The flow is:
 
 The feature does not use the PostgreSQL `bfo_app` password, does not expose Supabase secrets to the browser, and does not use an Admin/service-role key.
 
+
+
+## 8. Current Auth invitation limitation — 22 December 2026
+
+- Public signup remains disabled while BFO runs in Supabase Auth mode.
+- Team and platform-admin member creation routes now fail closed unless the target BFO profile already has a verified auth_user_id mapping. Legacy local-password creation is not allowed to masquerade as a Supabase invitation.
+- A complete invitation flow is not yet implemented. It must call Supabase Auth Admin inviteUserByEmail from a trusted server using a dedicated server-only SUPABASE_SECRET_KEY (sb_secret_...), use the configured Invite user email template, allow-list the invitation redirect, verify the accepted Auth identity, and create/link the BFO profile plus intended memberships transactionally.
+- The Supabase secret key bypasses RLS. Never put it in NEXT_PUBLIC_*, browser bundles, Git or logs. Do not configure this secret until the server-side invite route and audit tests exist.
+- Until then, existing linked Auth users can be added to workspaces, but unlinked/new users cannot be provisioned through the in-app team/admin invitation buttons. Treat that as a known product limitation, not a successful invite.
