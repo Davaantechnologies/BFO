@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { isSuperadmin } from '@/lib/auth';
 import { guard, json, err, readJson } from '@/lib/api';
 import { isValidGstin, STATE_CODES } from '@/lib/gst';
 import { normalizePlan, PLANS } from '@/lib/plans';
@@ -35,6 +36,12 @@ export async function PATCH(req: Request) {
   }
 
   if (b.plan !== undefined) {
+    // Billing checkout and verified payment webhooks are not implemented yet.
+    // Prevent customer-controlled entitlement changes until a payment is
+    // verified; platform superadmins retain the operational override path.
+    if (!isSuperadmin(ctx.auth)) {
+      return err('Self-service plan changes are unavailable until secure checkout is enabled. Contact support to change your plan.', 409);
+    }
     const plan = normalizePlan(b.plan);
     (await db.prepare('UPDATE organizations SET plan = ? WHERE id = ?').run(plan, ctx.orgId));
     (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'PLAN_CHANGED', entity: 'organization', entityId: ctx.orgId, details: { plan } }));
