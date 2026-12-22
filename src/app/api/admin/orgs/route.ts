@@ -63,7 +63,7 @@ export async function POST(req: Request) {
 
   const existingOwner = (await db.prepare(
     `SELECT id, name, email, status, auth_user_id FROM users WHERE lower(email) = ?`,
-  ).get(ownerEmail)) as { id: string; name: string; email: string; status: string } | undefined;
+  ).get(ownerEmail)) as { id: string; name: string; email: string; status: string; auth_user_id?: string | null } | undefined;
   if (existingOwner?.status === 'SUSPENDED') return err('The selected owner account is suspended. Reactivate it first.', 422);
   if (!hasRequiredAuthIdentity(process.env.BFO_AUTH_PROVIDER, existingOwner)) {
     return err(SUPABASE_AUTH_INVITE_NOT_READY, 503, { code: 'SUPABASE_AUTH_INVITE_NOT_READY' });
