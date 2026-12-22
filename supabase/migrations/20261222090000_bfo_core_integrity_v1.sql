@@ -1,7 +1,9 @@
--- Core Integrity V1 (audit Phase 1): stock consistency, atomic document
--- numbering, journal immutability + idempotency, same-tenant references.
--- Mirrors the CORE INTEGRITY section at the end of supabase/schema.sql.
--- Idempotent: safe to re-run.
+-- Core Integrity V1 + V1.1 (audit findings): stock tenancy+atomicity,
+-- journal immutability/balance/idempotency, atomic doc numbering,
+-- exact paisa balance rule, audit->validate pipeline for same-tenant FKs.
+-- Mirrors the CORE INTEGRITY sections at the end of supabase/schema.sql.
+-- Idempotent: safe to re-run (also safe if the earlier V1-only version
+-- of this file was already applied).
 
 -- ============================================================================
 -- CORE INTEGRITY V1 (audit Phase 1): stock consistency, atomic document
@@ -95,5 +97,87 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_stock_moves_org_warehouse') THEN
     ALTER TABLE stock_moves ADD CONSTRAINT fk_stock_moves_org_warehouse
       FOREIGN KEY (org_id, warehouse_id) REFERENCES warehouses (org_id, id) NOT VALID;
+  END IF;
+END $$;
+
+-- ============================================================================
+-- CORE INTEGRITY V1.1 (audit follow-up): complete journal-header enforcement
+-- and automatic validation of the same-tenant foreign keys once data is clean.
+-- Idempotent: safe to re-run on every release.
+-- ============================================================================
+
+-- 8. A journal header may never exist without its lines. The lines trigger
+--    only fires on journal_lines inserts, so a direct header insert with zero
+--    lines would bypass balance checking entirely. This deferred trigger
+--    rejects header-only commits (≥ 2 lines AND totals equal to the paise —
+--    the same rule the application enforces in postJournal/journal POST).
+CREATE OR REPLACE FUNCTION private.bfo_journal_entry_complete()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_count integer := 0;
+  v_debits numeric := 0;
+  v_credits numeric := 0;
+BEGIN
+  SELECT COUNT(*), COALESCE(SUM(debit), 0), COALESCE(SUM(credit), 0)
+    INTO v_count, v_debits, v_credits
+    FROM journal_lines WHERE entry_id = NEW.id;
+  IF v_count < 2 THEN
+    RAISE EXCEPTION 'Journal entry % must have at least two lines (has %)', NEW.id, v_count
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF ROUND(v_debits, 2) <> ROUND(v_credits, 2) THEN
+    RAISE EXCEPTION 'Journal entry % does not balance (Dr % vs Cr %)', NEW.id, v_debits, v_credits
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_journal_entries_complete ON journal_entries;
+CREATE CONSTRAINT TRIGGER trg_journal_entries_complete
+  AFTER INSERT ON journal_entries
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW
+  EXECUTE FUNCTION private.bfo_journal_entry_complete();
+
+-- 9. Validate the same-tenant foreign keys as soon as the data proves clean.
+--    Fresh installs (empty tables) validate immediately. Databases with legacy
+--    cross-tenant rows keep NOT VALID and print a NOTICE; run
+--    `npm run stock:audit` to list offenders, `npm run stock:audit -- --repair`
+--    to realign rows whose product+warehouse already agree, then re-run the
+--    migration to validate. Constraints are never dropped or recreated here.
+DO $$
+DECLARE
+  bad bigint := 0;
+  n bigint := 0;
+  r record;
+BEGIN
+  SELECT COUNT(*) INTO n
+  FROM inventory_levels l
+  WHERE NOT EXISTS (SELECT 1 FROM products p WHERE p.id = l.product_id AND p.org_id = l.org_id)
+     OR NOT EXISTS (SELECT 1 FROM warehouses w WHERE w.id = l.warehouse_id AND w.org_id = l.org_id);
+  bad := bad + n;
+  SELECT COUNT(*) INTO n
+  FROM stock_moves m
+  WHERE NOT EXISTS (SELECT 1 FROM products p WHERE p.id = m.product_id AND p.org_id = m.org_id)
+     OR (m.warehouse_id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM warehouses w WHERE w.id = m.warehouse_id AND w.org_id = m.org_id));
+  bad := bad + n;
+
+  IF bad = 0 THEN
+    FOR r IN
+      SELECT c.conname, c.conrelid::regclass AS tbl
+      FROM pg_constraint c
+      WHERE c.conname IN (
+          'fk_inventory_levels_org_product', 'fk_inventory_levels_org_warehouse',
+          'fk_stock_moves_org', 'fk_stock_moves_org_product', 'fk_stock_moves_org_warehouse')
+        AND NOT c.convalidated
+    LOOP
+      EXECUTE format('ALTER TABLE %s VALIDATE CONSTRAINT %I', r.tbl, r.conname);
+      RAISE NOTICE 'Core Integrity: validated %', r.conname;
+    END LOOP;
+  ELSE
+    RAISE NOTICE 'Core Integrity: % cross-tenant stock row(s) found — same-tenant FKs stay NOT VALID; run npm run stock:audit', bad;
   END IF;
 END $$;

@@ -2,6 +2,7 @@ import { db, tx } from '@/lib/db';
 import { guard, json, err, readJson } from '@/lib/api';
 import { listJournal } from '@/lib/reports';
 import { round2, todayISO } from '@/lib/format';
+import { isExactlyBalanced } from '@/lib/money';
 import { writeAudit } from '@/lib/audit';
 
 export async function GET(req: Request) {
@@ -31,8 +32,11 @@ export async function POST(req: Request) {
     totalD += Number(l.debit) || 0;
     totalC += Number(l.credit) || 0;
   }
-  if (Math.abs(round2(totalD) - round2(totalC)) > 0.01 || totalD <= 0) {
-    return err(`Entry must balance and have a positive amount (Dr ${round2(totalD)} vs Cr ${round2(totalC)})`, 422);
+  // Exact-to-the-paisa rule — same as the database balance trigger, so an
+  // entry accepted here can never be rejected at commit (and a ₹0.01
+  // off-balance entry is refused up front).
+  if (!isExactlyBalanced(round2(totalD), round2(totalC))) {
+    return err(`Entry must balance exactly to the paise (Dr ${round2(totalD)} vs Cr ${round2(totalC)})`, 422);
   }
 
   const date = String(b.date || todayISO());

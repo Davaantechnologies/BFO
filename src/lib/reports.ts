@@ -1,5 +1,6 @@
 import { db } from './db';
 import { round2, periodBounds } from './format';
+import { toPaisa } from './money';
 
 export interface TBLine {
   account_id: string;
@@ -59,7 +60,7 @@ export async function trialBalance(orgId: string, from?: string, to?: string): P
     lines,
     totalDebit,
     totalCredit,
-    balanced: Math.abs(totalDebit - totalCredit) < 0.01,
+    balanced: toPaisa(totalDebit) === toPaisa(totalCredit),
   };
 }
 

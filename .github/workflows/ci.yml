@@ -44,6 +44,8 @@ jobs:
         run: npm test
       - name: Apply database schema
         run: npm run db:migrate
+      - name: Core integrity DB tests
+        run: npm run test:integrity
       - name: Tenant RLS regression
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls_tenant_isolation.sql
       - name: Production build
@@ -125,7 +127,10 @@ jobs:
           ensure_role authenticated "CREATE ROLE authenticated NOLOGIN"
           ensure_role service_role "CREATE ROLE service_role NOLOGIN BYPASSRLS"
           ensure_role bfo_app "CREATE ROLE bfo_app NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
-          pg_restore --exit-on-error --no-owner --no-acl --dbname="$RESTORE_URL" "$backup_file"
+          # --single-transaction: journal headers restore before their lines;
+          # the deferred header/balance triggers must see the complete data
+          # set at one commit, not one statement at a time.
+          pg_restore --single-transaction --exit-on-error --no-owner --no-acl --dbname="$RESTORE_URL" "$backup_file"
           audit_sql="SELECT jsonb_build_object(
             'users',(SELECT count(*) FROM public.users),
             'organizations',(SELECT count(*) FROM public.organizations),

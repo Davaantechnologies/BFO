@@ -420,3 +420,8 @@ export async function tx<T>(fn: () => Promise<T> | T): Promise<T> {
   requirePool(); // fail fast before entering a transaction
   return pgTx(fn);
 }
+
+/** Close the shared pool — used by DB-backed tests and graceful shutdown. */
+export async function closePool(): Promise<void> {
+  if (pgPool) await pgPool.end();
+}
