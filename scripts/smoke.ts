@@ -219,6 +219,29 @@ async function main() {
   });
   t('negative stock adjustment rejected (422)', negAdj.status === 422, String(negAdj.status));
 
+  // ===== journal balance rules (V1.1: app rule == DB rule, exact to the paise) =====
+  const jAccts = await owner.req('GET', '/api/accounts');
+  const jList = (jAccts.json?.accounts ?? []) as Array<{ id: string }>;
+  t('journal test has two accounts', jList.length >= 2, `n=${jList.length}`);
+  const jEmpty = await owner.req('POST', '/api/journal', { memo: 'Smoke empty entry', lines: [] });
+  t('journal needs at least two lines (422)', jEmpty.status === 422, String(jEmpty.status));
+  const jOff = await owner.req('POST', '/api/journal', {
+    memo: 'Smoke paise imbalance',
+    lines: [
+      { account_id: jList[0]?.id, debit: 100, credit: 0 },
+      { account_id: jList[1]?.id, debit: 0, credit: 99.99 },
+    ],
+  });
+  t('₹0.01 imbalance rejected (422)', jOff.status === 422, String(jOff.status));
+  const jOk = await owner.req('POST', '/api/journal', {
+    memo: 'Smoke balanced entry',
+    lines: [
+      { account_id: jList[0]?.id, debit: 50, credit: 0 },
+      { account_id: jList[1]?.id, debit: 0, credit: 50 },
+    ],
+  });
+  t('balanced journal posts (201)', jOk.status === 201, `${jOk.status} ${JSON.stringify(jOk.json).slice(0, 80)}`);
+
   // ===== classic invoice lifecycle =====
   const inv = await owner.req('POST', '/api/invoices', {
     items: [{ description: 'Consulting retainer', qty: 1, unit_price: 25000, gst_rate: 18 }],

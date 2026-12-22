@@ -6,6 +6,7 @@
 import { db, tx } from './db';
 import { newId } from './crypto';
 import { round2, todayISO } from './format';
+import { isExactlyBalanced, toPaisa } from './money';
 
 export interface AccountRow {
   id: string;
@@ -143,8 +144,11 @@ export async function postJournal(input: PostInput): Promise<string>{
 
   const totalD = round2(input.lines.reduce((s, l) => s + (l.debit || 0), 0));
   const totalC = round2(input.lines.reduce((s, l) => s + (l.credit || 0), 0));
-  if (totalD <= 0 || totalC <= 0 || Math.abs(totalD - totalC) > 0.01) {
-    throw new Error(`Journal not balanced: Dr ${totalD} vs Cr ${totalC}`);
+  // Exact-to-the-paisa rule, identical to the DB trigger (ROUND(numeric,2)):
+  // a ₹0.01 difference must be rejected here, not accepted and then failed
+  // by the database at commit.
+  if (!isExactlyBalanced(totalD, totalC)) {
+    throw new Error(`Journal not balanced: Dr ${totalD} vs Cr ${totalC} (must match exactly to the paise)`);
   }
 
   // Atomic posting: entry + every line commit together in one transaction
@@ -401,7 +405,7 @@ export async function postPurchase(p: {
   // cannot create a negative debit on a small mixed inventory/expense line.
   const baseTotal = round2(p.total - p.tax_total);
   const rounding = round2(baseTotal - allocatedBase);
-  if (Math.abs(rounding) >= 0.01) {
+  if (toPaisa(rounding) !== 0) {
     if (largestBaseLineIndex < 0) {
       lines.push({ accountId: expense.id, debit: baseTotal });
     } else {
@@ -463,37 +467,27 @@ export async function moveStock(input: {
       wh = def.id;
     }
 
-    const level = (await db
-      .prepare('SELECT id, qty FROM inventory_levels WHERE product_id = ? AND warehouse_id = ? AND org_id = ?')
-      .get(input.productId, wh, input.orgId)) as { id: string; qty: number } | undefined;
-    if (level) {
-      // Relative increment under the row lock — no read-then-write window.
-      const updated = (await db
-        .prepare('UPDATE inventory_levels SET qty = qty + ? WHERE id = ? AND org_id = ? RETURNING qty')
-        .get(input.delta, level.id, input.orgId)) as { qty: number } | undefined;
-      if (input.allowNegative === false && updated && updated.qty < 0) {
-        throw new Error(`Adjustment would make stock negative (${level.qty} + ${input.delta})`);
-      }
-    } else {
-      if (input.allowNegative === false && input.delta < 0) {
-        throw new Error(`Adjustment would make stock negative (${input.delta})`);
-      }
-      try {
-        (await db.prepare(
-          `INSERT INTO inventory_levels (id, org_id, product_id, warehouse_id, qty)
-           VALUES (?, ?, ?, ?, ?)`,
-        ).run(newId('inv'), input.orgId, input.productId, wh, input.delta));
-      } catch (e) {
-        // Concurrent insert of the same (product, warehouse) row: retry as a
-        // relative update. A negative result is impossible here: the row did
-        // not exist before and delta >= 0 was checked above.
-        if ((e as { code?: string }).code !== '23505') throw e;
-        (await db
-          .prepare(
-            'UPDATE inventory_levels SET qty = qty + ? WHERE product_id = ? AND warehouse_id = ? AND org_id = ?',
-          )
-          .run(input.delta, input.productId, wh, input.orgId));
-      }
+    // ONE atomic upsert — insert at zero or add the delta under the row lock.
+    // A single statement, so a concurrent insert of the same
+    // (product_id, warehouse_id) can never abort this transaction: catching
+    // 23505 in JS would leave the tx aborted and the "retry" fail with
+    // 25P02. The org guard on DO UPDATE stops a legacy cross-tenant row from
+    // being touched (no RETURNING row → explicit error, clean rollback).
+    const updated = (await db
+      .prepare(
+        `INSERT INTO inventory_levels (id, org_id, product_id, warehouse_id, qty)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (product_id, warehouse_id) DO UPDATE
+           SET qty = inventory_levels.qty + EXCLUDED.qty
+           WHERE inventory_levels.org_id = EXCLUDED.org_id
+         RETURNING qty`,
+      )
+      .get(newId('inv'), input.orgId, input.productId, wh, input.delta)) as { qty: number } | undefined;
+    if (!updated) {
+      throw new Error('Stock level for this product/warehouse belongs to another workspace');
+    }
+    if (input.allowNegative === false && updated.qty < 0) {
+      throw new Error(`Adjustment would make stock negative (resulting stock: ${updated.qty})`);
     }
     (await db.prepare(
       `INSERT INTO stock_moves (id, org_id, product_id, warehouse_id, delta, reason, ref_type, ref_id, note, created_by)
