@@ -1,8 +1,10 @@
 import { getAuth, setActiveOrg } from '@/lib/auth';
-import { json, err, readJson } from '@/lib/api';
+import { json, err, readJson, assertSameOrigin } from '@/lib/api';
 
 /** Switch the active workspace (professional console client switcher). */
 export async function POST(req: Request) {
+  const originError = assertSameOrigin(req);
+  if (originError) return originError;
   const auth = await getAuth();
   if (!auth) return err('Not authenticated', 401);
   const b = await readJson(req);

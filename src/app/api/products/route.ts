@@ -3,6 +3,7 @@ import { uploadImage } from '@/lib/images';
 import { guard, json, err, readJson } from '@/lib/api';
 import { newId } from '@/lib/crypto';
 import { writeAudit } from '@/lib/audit';
+import { GST_RATES } from '@/lib/gst';
 
 export async function GET(req: Request) {
   const ctx = await guard(req, 'invoice:view');
@@ -36,6 +37,13 @@ export async function POST(req: Request) {
   const dup = (await db.prepare('SELECT id FROM products WHERE org_id = ? AND sku = ?').get(ctx.orgId, sku));
   if (dup) return err(`SKU ${sku} already exists`, 409);
 
+  // GST rate must be one the invoicing engine can actually compute with;
+  // an unsupported rate would otherwise fail later at invoice time.
+  const gstRate = Number(b.gst_rate ?? 0);
+  if (!Number.isFinite(gstRate) || !GST_RATES.includes(gstRate)) {
+    return err(`GST rate must be one of: ${GST_RATES.join(', ')}`, 422);
+  }
+
   let imageUrl = b.image_url || null;
   if (b.image_file && typeof b.image_file === 'string') {
     if (!b.image_file.startsWith('data:image/')) return err('Product image must be an image data URL', 422);
@@ -57,7 +65,7 @@ export async function POST(req: Request) {
     b.description || null,
     b.hsn_code || null,
     b.unit || 'PCS',
-    Number(b.gst_rate) || 0,
+    gstRate,
     Number(b.sale_price) || 0,
     Number(b.purchase_price) || 0,
     Number(b.opening_stock) || 0,

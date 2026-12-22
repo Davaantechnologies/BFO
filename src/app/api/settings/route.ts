@@ -2,7 +2,7 @@ import { db } from '@/lib/db';
 import { isSuperadmin } from '@/lib/auth';
 import { guard, json, err, readJson } from '@/lib/api';
 import { isValidGstin, STATE_CODES } from '@/lib/gst';
-import { normalizePlan, PLANS } from '@/lib/plans';
+import { strictPlan, PLANS } from '@/lib/plans';
 import { uploadImage, uploadDataUrls } from '@/lib/images';
 import { writeAudit } from '@/lib/audit';
 
@@ -42,7 +42,8 @@ export async function PATCH(req: Request) {
     if (!isSuperadmin(ctx.auth)) {
       return err('Self-service plan changes are unavailable until secure checkout is enabled. Contact support to change your plan.', 409);
     }
-    const plan = normalizePlan(b.plan);
+    const plan = strictPlan(b.plan);
+    if (!plan) return err('Invalid plan (GO | PLUS | PRO)', 422);
     (await db.prepare('UPDATE organizations SET plan = ? WHERE id = ?').run(plan, ctx.orgId));
     (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'PLAN_CHANGED', entity: 'organization', entityId: ctx.orgId, details: { plan } }));
     return json({ ok: true, plan: PLANS[plan] });

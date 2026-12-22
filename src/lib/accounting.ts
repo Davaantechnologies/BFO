@@ -61,9 +61,6 @@ export async function accountByCode(orgId: string, code: string): Promise<Accoun
 }
 
 export async function nextDocNumber(orgId: string, kind: 'INVOICE' | 'PURCHASE' | 'JOURNAL'): Promise<string>{
-  const row = (await db
-    .prepare('SELECT value FROM counters WHERE org_id = ? AND kind = ?')
-    .get(orgId, kind)) as { value: number } | undefined;
   // Never collide with documents that already exist (e.g. seeded sequences).
   const table = kind === 'INVOICE' ? 'invoices' : kind === 'PURCHASE' ? 'purchases' : 'journal_entries';
   let floor = 0;
@@ -72,12 +69,18 @@ export async function nextDocNumber(orgId: string, kind: 'INVOICE' | 'PURCHASE' 
   } catch {
     floor = 0;
   }
-  const next = Math.max((row?.value ?? 0) + 1, floor + 1);
-  if (row) {
-    (await db.prepare('UPDATE counters SET value = ? WHERE org_id = ? AND kind = ?').run(next, orgId, kind));
-  } else {
-    (await db.prepare('INSERT INTO counters (org_id, kind, value) VALUES (?, ?, ?)').run(orgId, kind, next));
-  }
+  // Atomic take-number: upsert + RETURNING under the primary-key row lock, so
+  // two concurrent callers can never receive the same value (the old
+  // read-then-update let both read the same counter and duplicate an invoice
+  // number). Semantics unchanged: next = max(prev + 1, floor + 1).
+  const row = (await db
+    .prepare(
+      `INSERT INTO counters (org_id, kind, value) VALUES (?, ?, ?)
+       ON CONFLICT (org_id, kind) DO UPDATE SET value = GREATEST(counters.value + 1, excluded.value)
+       RETURNING value`,
+    )
+    .get(orgId, kind, floor + 1)) as { value: number };
+  const next = row.value;
   if (kind === 'INVOICE') {
     const org = (await db.prepare('SELECT invoice_prefix FROM organizations WHERE id = ?').get(orgId)) as
       | { invoice_prefix: string }
@@ -144,35 +147,61 @@ export async function postJournal(input: PostInput): Promise<string>{
     throw new Error(`Journal not balanced: Dr ${totalD} vs Cr ${totalC}`);
   }
 
-  // Source-backed entries are idempotent: retries must not duplicate the ledger.
-  if (input.refType && input.refId) {
-    const existing = (await db
-      .prepare('SELECT id FROM journal_entries WHERE org_id = ? AND ref_type = ? AND ref_id = ? LIMIT 1')
-      .get(input.orgId, input.refType, input.refId)) as { id: string } | undefined;
-    if (existing) return existing.id;
-  }
+  // Atomic posting: entry + every line commit together in one transaction
+  // (a deferred balance trigger rejects any partial entry), and source-backed
+  // entries stay idempotent under concurrency through the unique
+  // (org_id, ref_type, ref_id) index instead of a read-then-insert check.
+  return await tx(async () => {
+    if (input.refType && input.refId) {
+      const existing = (await db
+        .prepare('SELECT id FROM journal_entries WHERE org_id = ? AND ref_type = ? AND ref_id = ? LIMIT 1')
+        .get(input.orgId, input.refType, input.refId)) as { id: string } | undefined;
+      if (existing) return existing.id;
+    }
 
-  const entryId = newId('je');
-  (await db.prepare(
-    `INSERT INTO journal_entries (id, org_id, entry_date, memo, ref_type, ref_id, posted_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(entryId, input.orgId, input.date, input.memo, input.refType ?? null, input.refId ?? null, input.postedBy ?? null));
-  const ins = db.prepare(
-    `INSERT INTO journal_lines (id, entry_id, account_id, debit, credit, party_type, party_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const l of input.lines) {
-    (await ins.run(
-      newId('jl'),
-      entryId,
-      l.accountId,
-      round2(l.debit || 0),
-      round2(l.credit || 0),
-      l.partyType ?? null,
-      l.partyId ?? null,
-    ));
-  }
-  return entryId;
+    const entryId = newId('je');
+    if (input.refType && input.refId) {
+      const inserted = (await db
+        .prepare(
+          `INSERT INTO journal_entries (id, org_id, entry_date, memo, ref_type, ref_id, posted_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (org_id, ref_type, ref_id) WHERE ref_type IS NOT NULL AND ref_id IS NOT NULL
+           DO NOTHING RETURNING id`,
+        )
+        .get(entryId, input.orgId, input.date, input.memo, input.refType, input.refId, input.postedBy ?? null)) as
+        | { id: string }
+        | undefined;
+      if (!inserted) {
+        // A concurrent retry won the race; its entry (with lines) is committed.
+        const winner = (await db
+          .prepare('SELECT id FROM journal_entries WHERE org_id = ? AND ref_type = ? AND ref_id = ? LIMIT 1')
+          .get(input.orgId, input.refType, input.refId)) as { id: string } | undefined;
+        if (!winner) throw new Error('Journal idempotency conflict — please retry');
+        return winner.id;
+      }
+    } else {
+      (await db.prepare(
+        `INSERT INTO journal_entries (id, org_id, entry_date, memo, ref_type, ref_id, posted_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(entryId, input.orgId, input.date, input.memo, input.refType ?? null, input.refId ?? null, input.postedBy ?? null));
+    }
+    const ins = db.prepare(
+      `INSERT INTO journal_lines (id, entry_id, account_id, debit, credit, party_type, party_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const l of input.lines) {
+      (await ins.run(
+        newId('jl'),
+        entryId,
+        l.accountId,
+        round2(l.debit || 0),
+        round2(l.credit || 0),
+        l.partyType ?? null,
+        l.partyId ?? null,
+      ));
+    }
+    return entryId;
+  });
 }
 
 export async function reverseJournal(orgId: string, refType: string, refId: string, date: string, memo: string): Promise<void>{
@@ -412,41 +441,76 @@ export async function moveStock(input: {
   refId?: string;
   note?: string;
   createdBy?: string | null;
+  /** false = reject a result below zero (used by manual stock adjustments). */
+  allowNegative?: boolean;
 }): Promise<void>{
-  let wh = input.warehouseId;
-  if (!wh) {
-    const def = (await db
-      .prepare('SELECT id FROM warehouses WHERE org_id = ? ORDER BY is_default DESC LIMIT 1')
-      .get(input.orgId)) as { id: string } | undefined;
-    if (!def) return;
-    wh = def.id;
-  }
-  const level = (await db
-    .prepare('SELECT id, qty FROM inventory_levels WHERE product_id = ? AND warehouse_id = ?')
-    .get(input.productId, wh)) as { id: string; qty: number } | undefined;
-  if (level) {
-    (await db.prepare('UPDATE inventory_levels SET qty = ? WHERE id = ?').run(level.qty + input.delta, level.id));
-  } else {
+  // Atomic: level lookup, relative update and the move row commit together, so
+  // concurrent movements cannot lose an update (the old read-then-write
+  // sequence raced). Nested calls simply join the caller's transaction.
+  await tx(async () => {
+    let wh = input.warehouseId;
+    if (wh) {
+      // Tenancy: a warehouse id from another workspace must never be usable.
+      const owned = (await db
+        .prepare('SELECT id FROM warehouses WHERE id = ? AND org_id = ?')
+        .get(wh, input.orgId)) as { id: string } | undefined;
+      if (!owned) throw new Error('Warehouse not found in this workspace');
+    } else {
+      const def = (await db
+        .prepare('SELECT id FROM warehouses WHERE org_id = ? ORDER BY is_default DESC LIMIT 1')
+        .get(input.orgId)) as { id: string } | undefined;
+      if (!def) return; // no warehouse configured → stock is not tracked here
+      wh = def.id;
+    }
+
+    const level = (await db
+      .prepare('SELECT id, qty FROM inventory_levels WHERE product_id = ? AND warehouse_id = ? AND org_id = ?')
+      .get(input.productId, wh, input.orgId)) as { id: string; qty: number } | undefined;
+    if (level) {
+      // Relative increment under the row lock — no read-then-write window.
+      const updated = (await db
+        .prepare('UPDATE inventory_levels SET qty = qty + ? WHERE id = ? AND org_id = ? RETURNING qty')
+        .get(input.delta, level.id, input.orgId)) as { qty: number } | undefined;
+      if (input.allowNegative === false && updated && updated.qty < 0) {
+        throw new Error(`Adjustment would make stock negative (${level.qty} + ${input.delta})`);
+      }
+    } else {
+      if (input.allowNegative === false && input.delta < 0) {
+        throw new Error(`Adjustment would make stock negative (${input.delta})`);
+      }
+      try {
+        (await db.prepare(
+          `INSERT INTO inventory_levels (id, org_id, product_id, warehouse_id, qty)
+           VALUES (?, ?, ?, ?, ?)`,
+        ).run(newId('inv'), input.orgId, input.productId, wh, input.delta));
+      } catch (e) {
+        // Concurrent insert of the same (product, warehouse) row: retry as a
+        // relative update. A negative result is impossible here: the row did
+        // not exist before and delta >= 0 was checked above.
+        if ((e as { code?: string }).code !== '23505') throw e;
+        (await db
+          .prepare(
+            'UPDATE inventory_levels SET qty = qty + ? WHERE product_id = ? AND warehouse_id = ? AND org_id = ?',
+          )
+          .run(input.delta, input.productId, wh, input.orgId));
+      }
+    }
     (await db.prepare(
-      `INSERT INTO inventory_levels (id, org_id, product_id, warehouse_id, qty)
-       VALUES (?, ?, ?, ?, ?)`,
-    ).run(newId('inv'), input.orgId, input.productId, wh, input.delta));
-  }
-  (await db.prepare(
-    `INSERT INTO stock_moves (id, org_id, product_id, warehouse_id, delta, reason, ref_type, ref_id, note, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    newId('sm'),
-    input.orgId,
-    input.productId,
-    wh,
-    input.delta,
-    input.reason,
-    input.refType ?? null,
-    input.refId ?? null,
-    input.note ?? null,
-    input.createdBy ?? null,
-  ));
+      `INSERT INTO stock_moves (id, org_id, product_id, warehouse_id, delta, reason, ref_type, ref_id, note, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      newId('sm'),
+      input.orgId,
+      input.productId,
+      wh,
+      input.delta,
+      input.reason,
+      input.refType ?? null,
+      input.refId ?? null,
+      input.note ?? null,
+      input.createdBy ?? null,
+    ));
+  });
 }
 
 /** Helper used by API routes: run several posting steps atomically. */
