@@ -9,10 +9,11 @@
 - Supabase project: `bfo-production` (`bkpwjmkihciwzacxghyj`), Mumbai, PostgreSQL 17.
 - Public application tables: 26; RLS enabled and forced on 26/26.
 - Tenant RLS policies: 98 across all 26 tables, all targeted to `bfo_app`.
-- Security Advisor: zero security findings at the latest audit.
-- `bfo_app`: `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`.
-- Supabase Auth identities: 0; linked BFO profiles: 0; existing BFO profiles: 5.
-- One existing organisation has no active OWNER and requires an authorised ownership review.
+- Security Advisor: one WARN remains — Supabase leaked-password protection is disabled. Performance Advisor reports 17 unused-index INFO notices; Health Advisor reports no current lints.
+- `bfo_app`: `LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`; its password is held only in Vercel's encrypted Production `DATABASE_URL`.
+- Supabase Auth identities: 1 email-confirmed founder identity; linked BFO profiles: 0; active `platform_role='ADMIN'` profiles: 0.
+- Existing BFO profiles: 5 (4 ACTIVE, 1 SUSPENDED). The legacy demo profile `owner@demo.com` still has `is_superadmin=1` but no Auth mapping; the founder bootstrap function is designed to retire this demo flag during the first verified founder login.
+- One existing organisation has no active OWNER and requires an authorised ownership review; do not assign one based on guesswork.
 - Supabase organisation currently uses the Free plan. Production backup and restore proof is not complete.
 
 The old `sessions` table and legacy password hashes are retained as rollback/migration data. Production startup rejects the legacy custom-session provider. Do not drop the old data until all users have moved and the rollback window is closed.
@@ -58,10 +59,17 @@ The app must never connect as `postgres`, an owner role, or `service_role`.
    - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key>`
    - `BFO_APP_ORIGIN=https://<exact production app origin>`
 6. Keep migration-owner credentials in a separate migration-only environment, never in the web application runtime.
-7. Deploy to staging and confirm startup accepts the direct `bfo_app` connection. The startup check now requires `session_user=current_user=bfo_app`, `LOGIN`, `NOINHERIT`, `NOSUPERUSER` and `NOBYPASSRLS`.
+7. Deploy to staging and confirm `/api/ready` accepts the direct `bfo_app` connection. The readiness check requires `session_user=current_user=bfo_app`, `LOGIN`, `NOINHERIT`, `NOSUPERUSER` and `NOBYPASSRLS`.
 8. Prove pool isolation with alternating requests from two tenants on the same small connection pool. A request without a verified Supabase Auth identity must see no tenant rows.
 
 Keep `bfo_app` as the app's restricted login only while its password is held in Vercel's encrypted secret store. It must remain `NOINHERIT NOSUPERUSER NOBYPASSRLS`; never grant owner, service-role or RLS-bypass privileges.
+
+### Liveness and readiness
+
+- `GET /api/health` is a liveness probe only. It must not depend on PostgreSQL.
+- `GET /api/ready` is the readiness probe. It checks a live PostgreSQL connection and confirms the restricted runtime role.
+- Next.js instrumentation performs only static configuration checks (Supabase Auth provider, TLS mode, CA presence and `bfo_app` connection username). It must not open a network database connection during every serverless cold start; transient pooler outages must not prevent public/login pages from booting.
+- A `503` from `/api/ready` means the application must not be considered ready to serve authenticated/business operations, even while `/api/health` remains `200`.
 
 ## 4. Security regression checks
 

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Pool, types as pgTypes, type PoolClient } from 'pg';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { getRequestJwtClaims } from './supabase-auth';
+import { normalizeSslCaCertificate, stripPostgresSslQueryParameters, validateProductionDatabaseConfig } from './runtime-db-config';
 
 /**
  * Data layer — PostgreSQL only (Supabase).
@@ -82,12 +83,7 @@ const txStore = new AsyncLocalStorage<TxHandle>();
  * escaped \\n sequences so dashboard pasting remains reliable.
  */
 function configuredSslCa(): string | undefined {
-  const value = process.env.PG_SSL_CA_CERT?.trim();
-  if (!value) return undefined;
-  return value
-    .replace(/\\r\\n/g, '\n')
-    .replace(/\\n/g, '\n')
-    .replace(/\r\n/g, '\n');
+  return normalizeSslCaCertificate(process.env.PG_SSL_CA_CERT);
 }
 
 function sslFromUrl(url: string): { rejectUnauthorized: boolean; ca?: string } | undefined {
@@ -112,18 +108,14 @@ function sslFromUrl(url: string): { rejectUnauthorized: boolean; ca?: string } |
  * the CA and strict verification through the dedicated ssl option.
  */
 function connectionStringWithoutSslOptions(url: string): string {
-  const parsed = new URL(url);
-  for (const key of ['sslmode', 'sslcert', 'sslkey', 'sslrootcert']) {
-    parsed.searchParams.delete(key);
-  }
-  return parsed.toString();
+  return stripPostgresSslQueryParameters(url);
 }
 
 const pgPool: Pool | null = pgUrl
   ? new Pool({
       connectionString: connectionStringWithoutSslOptions(pgUrl),
       max: Number(process.env.PG_POOL_MAX || 5),
-      connectionTimeoutMillis: 15_000,
+      connectionTimeoutMillis: 8_000,
       idleTimeoutMillis: 30_000,
       ssl: sslFromUrl(pgUrl),
     })
@@ -367,25 +359,23 @@ async function execSql(sql: string): Promise<void> {
 }
 
 /** Production app processes may only connect as the least-privilege RLS role. */
+/**
+ * Validate the production PostgreSQL URI and TLS settings without network I/O.
+ * Safe for Next.js instrumentation/cold-start execution.
+ */
+export function assertRuntimeDatabaseConfiguration(): void {
+  if (process.env.NODE_ENV !== 'production') return;
+  validateProductionDatabaseConfig({
+    databaseUrl: pgUrl,
+    sslVerification: process.env.PG_SSL_REJECT_UNAUTHORIZED,
+    caCertificate: process.env.PG_SSL_CA_CERT,
+  });
+}
+
+/** Verify the live database identity; call from readiness checks, not liveness/startup. */
 export async function assertRuntimeDatabaseRole(): Promise<void> {
   if (process.env.NODE_ENV !== 'production') return;
-  const sslMode = /[?&]sslmode=([a-z]+)/i.exec(pgUrl)?.[1]?.toLowerCase();
-  if (!sslMode || !['require', 'verify-ca', 'verify-full'].includes(sslMode)) {
-    throw new Error('BFO production DATABASE_URL must require TLS (sslmode=require or stricter)');
-  }
-  if (process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'true') {
-    throw new Error('BFO production must verify the PostgreSQL TLS certificate (PG_SSL_REJECT_UNAUTHORIZED=true)');
-  }
-  const sslCa = configuredSslCa();
-  if (
-    !sslCa ||
-    !sslCa.includes('-----BEGIN CERTIFICATE-----') ||
-    !sslCa.includes('-----END CERTIFICATE-----')
-  ) {
-    throw new Error(
-      'BFO production requires the Supabase root CA PEM in PG_SSL_CA_CERT; download it from Database Settings → SSL Configuration.',
-    );
-  }
+  assertRuntimeDatabaseConfiguration();
   const result = await requirePool().query(
     `SELECT session_user AS session_role, current_user AS role_name,
             r.rolcanlogin, r.rolinherit, r.rolsuper, r.rolbypassrls
