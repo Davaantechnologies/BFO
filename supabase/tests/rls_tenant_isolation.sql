@@ -75,9 +75,28 @@ BEGIN
   UPDATE public.invoice_items SET description='tampered' WHERE id='rlsprobe_item_b';
   GET DIAGNOSTICS changed=ROW_COUNT;
   IF changed<>0 THEN RAISE EXCEPTION 'Cross-tenant invoice item UPDATE succeeded'; END IF;
-  UPDATE public.journal_lines SET debit=999 WHERE id='rlsprobe_line_b';
-  GET DIAGNOSTICS changed=ROW_COUNT;
-  IF changed<>0 THEN RAISE EXCEPTION 'Cross-tenant journal line UPDATE succeeded'; END IF;
+  -- Journals are append-only for every application role (Core Integrity V1):
+  -- UPDATE/DELETE are revoked outright, so even a cross-tenant attempt now
+  -- fails with insufficient_privilege instead of a silent 0-row update.
+  BEGIN
+    UPDATE public.journal_lines SET debit=999 WHERE id='rlsprobe_line_b';
+    GET DIAGNOSTICS changed=ROW_COUNT;
+    IF changed<>0 THEN RAISE EXCEPTION 'Cross-tenant journal line UPDATE succeeded'; END IF;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    -- Same-tenant members must not rewrite posted history either — only
+    -- reversing entries are allowed.
+    UPDATE public.journal_lines SET debit=10 WHERE id='rlsprobe_line_a';
+    RAISE EXCEPTION 'Same-tenant journal line UPDATE succeeded (journals must be append-only)';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM public.journal_entries WHERE id='rlsprobe_entry_a';
+    GET DIAGNOSTICS changed=ROW_COUNT;
+    IF changed<>0 THEN RAISE EXCEPTION 'Journal entry DELETE succeeded (journals must be append-only)'; END IF;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
   DELETE FROM public.customers WHERE id='rlsprobe_customer_b';
   GET DIAGNOSTICS changed=ROW_COUNT;
   IF changed<>0 THEN RAISE EXCEPTION 'Cross-tenant customer DELETE succeeded'; END IF;
