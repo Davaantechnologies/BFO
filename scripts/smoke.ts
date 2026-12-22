@@ -236,6 +236,17 @@ async function main() {
     stateCode: '27',
   });
   t('second org registers', xtReg.status === 201, String(xtReg.status));
+  const xtSettingsBeforePlan = await xt.req('GET', '/api/settings');
+  const unpaidUpgrade = await xt.req('PATCH', '/api/settings', { plan: 'PRO' });
+  const xtSettingsAfterPlan = await xt.req('GET', '/api/settings');
+  t(
+    'customer owner cannot self-upgrade without verified checkout (409)',
+    unpaidUpgrade.status === 409 &&
+      xtSettingsBeforePlan.status === 200 &&
+      xtSettingsAfterPlan.status === 200 &&
+      xtSettingsAfterPlan.json?.org?.plan === xtSettingsBeforePlan.json?.org?.plan,
+    `status=${unpaidUpgrade.status} plan=${xtSettingsAfterPlan.json?.org?.plan}`,
+  );
   const xtInvoice = await xt.req('GET', `/api/invoices/${invId}`);
   t('cross-tenant invoice read blocked (404)', xtInvoice.status === 404, String(xtInvoice.status));
   const xtList = await xt.req('GET', '/api/invoices');
