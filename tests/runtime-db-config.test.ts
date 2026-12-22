@@ -48,7 +48,7 @@ test('rejects missing or weak TLS configuration', () => {
 });
 
 test('normalizes escaped newlines in a dashboard-pasted PEM', () => {
-  assert.equal(normalizeSslCaCertificate('-----BEGIN CERTIFICATE-----\\nBODY\\n-----END CERTIFICATE-----'), CA);
+  assert.equal(normalizeSslCaCertificate('-----BEGIN CERTIFICATE-----\\nTEST-CA\\n-----END CERTIFICATE-----'), CA);
 });
 
 test('removes only SSL query parameters before handing the URI to node-postgres', () => {
