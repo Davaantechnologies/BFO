@@ -13,9 +13,10 @@ What works today:
 
 What is missing (the gap this issue tracks):
 
-- No checkout: an owner can switch plans through `PATCH /api/settings`
-  without any payment confirmation. This is intentional for trials/demos but
-  must not survive into commercial launch.
+- No checkout or verified webhook. Customer plan changes through
+  `PATCH /api/settings` are now blocked; platform superadmins retain a manual
+  operational override. Do not enable paid self-service until checkout,
+  signature-verified webhooks, subscription state and reconciliation are live.
 
 ## Integration plan (Razorpay recommended for India)
 
@@ -47,8 +48,10 @@ What is missing (the gap this issue tracks):
 
 ## Interim (until a provider is chosen)
 
-Plan switching stays free and self-serve — acceptable while the product is
-in trial/demo. **Do not market paid plans before steps 1–4 are live.**
+Customer plan switching is disabled until checkout and webhook verification
+are implemented. Platform superadmins may use the manual override for
+controlled testing. **Do not market paid plans or accept subscription money
+before steps 1–4 are live.**
 
 Decision needed from the founder: payment provider (Razorpay vs Stripe) and
 a business account for settlements.
