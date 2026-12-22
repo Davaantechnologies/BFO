@@ -4,6 +4,7 @@ import { guard, json, err, readJson } from '@/lib/api';
 import { newId, hashPassword } from '@/lib/crypto';
 import { ROLE_LABELS } from '@/lib/rbac';
 import { writeAudit } from '@/lib/audit';
+import { hasRequiredAuthIdentity, SUPABASE_AUTH_INVITE_NOT_READY } from '@/lib/member-provisioning';
 
 export async function GET(req: Request) {
   const ctx = await guard(req, 'team:manage');
@@ -31,9 +32,12 @@ export async function POST(req: Request) {
   if (!['OWNER', 'MANAGER', 'STAFF', 'ACCOUNTANT'].includes(role)) return err('Invalid role', 422);
   if (role === 'OWNER' && ctx.role !== 'OWNER') return err('Only owners can invite owners', 403);
 
-  let user = (await db.prepare('SELECT id, name FROM users WHERE lower(email) = ?').get(email)) as
-    | { id: string; name: string }
+  let user = (await db.prepare('SELECT id, name, auth_user_id FROM users WHERE lower(email) = ?').get(email)) as
+    | { id: string; name: string; auth_user_id?: string | null }
     | undefined;
+  if (!hasRequiredAuthIdentity(process.env.BFO_AUTH_PROVIDER, user)) {
+    return err(SUPABASE_AUTH_INVITE_NOT_READY, 503, { code: 'SUPABASE_AUTH_INVITE_NOT_READY' });
+  }
   const tempPassword = b.password ? String(b.password) : `bfo-${Math.random().toString(36).slice(2, 8)}`;
   if (!user) {
     if (b.password && String(b.password).length < 6) return err('Password must be at least 6 characters', 422);
