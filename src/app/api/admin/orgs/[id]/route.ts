@@ -1,7 +1,7 @@
 import { db, tx } from '@/lib/db';
 import { json, err, readJson } from '@/lib/api';
 import { guardAdmin, canPlatform } from '@/lib/admin';
-import { normalizePlan } from '@/lib/plans';
+import { strictPlan } from '@/lib/plans';
 import { newId, newToken, hashPassword } from '@/lib/crypto';
 import { checkStaffSeat } from '@/lib/plans';
 import { writeAudit } from '@/lib/audit';
@@ -170,7 +170,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
   if (typeof body.plan !== 'undefined') {
     if (!canPlatform(g.auth, 'billing')) return err('Billing role required to change plans', 403);
-    const plan = normalizePlan(body.plan);
+    const plan = strictPlan(body.plan);
     if (!plan) return err('Invalid plan (GO | PLUS | PRO)', 422);
     await db.prepare('UPDATE organizations SET plan = ? WHERE id = ?').run(plan, id);
     await writeAudit({ orgId: id, userId: auth.user.id, userName: auth.user.name, action: 'PLAN_SET', entity: 'organization', entityId: id, details: { plan } });

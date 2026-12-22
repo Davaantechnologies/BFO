@@ -43,15 +43,31 @@ export async function POST(req: Request) {
   const product = (await db.prepare('SELECT id, name FROM products WHERE id = ? AND org_id = ?').get(b.product_id, ctx.orgId));
   if (!product) return err('Product not found', 404);
 
-  (await moveStock({
-    orgId: ctx.orgId,
-    productId: String(b.product_id),
-    warehouseId: b.warehouse_id ? String(b.warehouse_id) : null,
-    delta,
-    reason: 'ADJUSTMENT',
-    note: String(b.note || 'Manual adjustment'),
-    createdBy: ctx.auth.user.id,
-  }));
+  // Warehouse tenancy: never accept an id from another workspace (was passed
+  // straight to moveStock → cross-tenant stock writes).
+  if (b.warehouse_id) {
+    const wh = (await db
+      .prepare('SELECT id FROM warehouses WHERE id = ? AND org_id = ?')
+      .get(String(b.warehouse_id), ctx.orgId)) as { id: string } | undefined;
+    if (!wh) return err('Warehouse not found in this workspace', 404);
+  }
+
+  try {
+    await moveStock({
+      orgId: ctx.orgId,
+      productId: String(b.product_id),
+      warehouseId: b.warehouse_id ? String(b.warehouse_id) : null,
+      delta,
+      reason: 'ADJUSTMENT',
+      note: String(b.note || 'Manual adjustment'),
+      createdBy: ctx.auth.user.id,
+      // Manual adjustments may not drive stock below zero; automatic postings
+      // (sales, purchases) keep their own business rules.
+      allowNegative: false,
+    });
+  } catch (e) {
+    return err((e as Error).message || 'Stock adjustment failed', 422);
+  }
   (await writeAudit({ orgId: ctx.orgId, userId: ctx.auth.user.id, userName: ctx.auth.user.name, action: 'STOCK_ADJUSTED', entity: 'product', entityId: String(b.product_id), details: { delta, note: b.note } }));
   return json({ ok: true });
 }

@@ -211,6 +211,14 @@ async function main() {
     JSON.stringify(z.json?.sales).slice(0, 100),
   );
 
+  // ===== stock guard: manual adjustments may not go below zero =====
+  const negAdj = await owner.req('POST', '/api/inventory', {
+    product_id: posProduct.id,
+    delta: -100000,
+    note: 'Smoke negative guard',
+  });
+  t('negative stock adjustment rejected (422)', negAdj.status === 422, String(negAdj.status));
+
   // ===== classic invoice lifecycle =====
   const inv = await owner.req('POST', '/api/invoices', {
     items: [{ description: 'Consulting retainer', qty: 1, unit_price: 25000, gst_rate: 18 }],
@@ -236,6 +244,25 @@ async function main() {
     stateCode: '27',
   });
   t('second org registers', xtReg.status === 201, String(xtReg.status));
+  // Cross-tenant warehouse: an id owned by this workspace must never be
+  // usable from another (stock writes were unscoped before Core Integrity V1).
+  const xtWhList = await xt.req('GET', '/api/warehouses');
+  let xtWhId = (xtWhList.json?.warehouses ?? [])[0]?.id as string | undefined;
+  if (!xtWhId) {
+    const xtWhCreate = await xt.req('POST', '/api/warehouses', { name: 'Isolation WH' });
+    xtWhId = xtWhCreate.json?.id as string | undefined;
+  }
+  const xtWhAdj = await owner.req('POST', '/api/inventory', {
+    product_id: posProduct.id,
+    warehouse_id: xtWhId ?? '',
+    delta: 5,
+    note: 'Cross-tenant probe',
+  });
+  t(
+    'cross-tenant warehouse adjustment blocked (404)',
+    xtWhAdj.status === 404,
+    `${xtWhAdj.status} wh=${xtWhId ? 'present' : 'missing'}`,
+  );
   const xtSettingsBeforePlan = await xt.req('GET', '/api/settings');
   const unpaidUpgrade = await xt.req('PATCH', '/api/settings', { plan: 'PRO' });
   const xtSettingsAfterPlan = await xt.req('GET', '/api/settings');

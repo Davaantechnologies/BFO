@@ -52,6 +52,15 @@ export function normalizePlan(value: unknown): PlanCode {
   return v === 'GO' || v === 'PRO' ? v : 'PLUS';
 }
 
+/**
+ * Strict plan parsing for API input: invalid values return null so callers can
+ * reject with 422 instead of silently defaulting a workspace to PLUS.
+ */
+export function strictPlan(value: unknown): PlanCode | null {
+  const v = String(value ?? '').trim().toUpperCase();
+  return v === 'GO' || v === 'PLUS' || v === 'PRO' ? v : null;
+}
+
 export async function planOf(orgId: string): Promise<PlanDef>{
   const row = (await db.prepare('SELECT plan FROM organizations WHERE id = ?').get(orgId)) as
     | { plan: string | null }
