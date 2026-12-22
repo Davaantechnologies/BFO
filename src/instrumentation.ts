@@ -18,8 +18,11 @@ export async function register() {
           throw new Error('Production BFO requires the Supabase publishable API key (never a service_role key in NEXT_PUBLIC_*).');
         }
 
-        const { assertRuntimeDatabaseRole } = await import('./lib/db');
-        await assertRuntimeDatabaseRole();
+        // Validate the connection's security settings without making a network
+        // call during every serverless cold start. Live DB health is exposed by
+        // /api/ready so a transient pooler outage does not take down public pages.
+        const { assertRuntimeDatabaseConfiguration } = await import('./lib/db');
+        assertRuntimeDatabaseConfiguration();
       }
     }
 
