@@ -14,7 +14,6 @@ import {
 import { isRateLimited, recordAttempt, clearAttempts, clientIp, ipRequestOverLimit } from '@/lib/rate-limit';
 
 const WINDOW_MS = 10 * 60_000;
-const FOUNDER_EMAIL = 'shriramdawange.dev@gmail.com';
 
 export async function POST(req: Request) {
   const originError = assertSameOrigin(req);
@@ -53,19 +52,10 @@ export async function POST(req: Request) {
     }
 
     await setSupabaseSessionCookies(session);
-    let auth = await getAuth();
-
-    // The only self-service platform bootstrap is the verified founder account.
-    if (!auth && email === FOUNDER_EMAIL) {
-      try {
-        await db.prepare('SELECT private.bfo_bootstrap_founder(?) AS id')
-          .get(String(identity.user_metadata?.full_name || 'Founder'));
-        auth = await getAuth();
-      } catch {
-        // The bootstrap function deliberately fails closed once an ADMIN exists.
-        auth = await getAuth();
-      }
-    }
+    // Founder platform privileges are provisioned by the database migration,
+    // not granted during first login. Login only resolves the already-linked
+    // verified Supabase Auth identity to its BFO profile.
+    const auth = await getAuth();
 
     if (!auth) {
       await destroySession();
