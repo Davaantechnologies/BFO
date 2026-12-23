@@ -19,7 +19,7 @@ Classification: **PASS** means implemented and supported by a completed test or 
 | Runtime DB password strength | **BLOCKED** | The current bfo_app password must be rotated to a unique high-entropy secret, with Supabase and Vercel updated together. Do not paste it into Git or chat. |
 | Cold-start resilience | **PASS — code/CI** | Instrumentation performs fail-closed static config validation only. /api/health is liveness; /api/ready performs the live restricted-role check. Full production browser proof is pending. |
 | Supabase Auth login | **PARTIAL** | Password login, verified access-token checks, HttpOnly cookies, transaction-local JWT claims and founder bootstrap exist. One confirmed founder Auth identity exists, but it is not yet linked to a BFO profile. |
-| Founder platform ADMIN | **BLOCKED** | No active linked platform_role=ADMIN profile yet. The founder must complete a successful Supabase Auth login to run the one-time verified bootstrap. |
+| Founder platform ADMIN | **PASS — provisioned** | Founder profile is pre-provisioned as ACTIVE / platform_role=ADMIN and linked to the existing email-confirmed Supabase Auth UUID by migration `20261223150000_seed_founder_platform_admin.sql`. No first-login bootstrap or existing-admin precondition is required. Login still requires the founder's own valid Supabase Auth credentials. |
 | Password recovery | **PARTIAL** | Forgot/reset pages, TokenHash callback, HttpOnly recovery session and tests are merged. Supabase URL allow-list, email template and production SMTP still need dashboard setup and an end-to-end test. |
 | Customer/team invitations | **BLOCKED — secure invite flow not implemented** | Public signup is disabled. PR #25 makes member/tenant provisioning fail closed unless an existing profile is linked to a Supabase Auth UUID. A proper Auth Admin invite API needs a server-only Supabase secret key, invite template and callback flow. |
 | Leaked-password protection | **BLOCKED** | Supabase Security Advisor still reports the Auth leaked-password protection warning. Enable it in Supabase Auth password security settings. |
@@ -41,8 +41,8 @@ Classification: **PASS** means implemented and supported by a completed test or 
 - Project: bfo-production (bkpwjmkihciwzacxghyj), Mumbai, PostgreSQL 17.12, ACTIVE_HEALTHY.
 - Public application tables: 26; RLS enabled: 26; forced RLS: 26; RLS policies: 98.
 - bfo_app: LOGIN, NOINHERIT, NOSUPERUSER, NOBYPASSRLS.
-- Confirmed Supabase Auth identities: 1 founder; linked BFO profiles: 0; active platform ADMIN profiles: 0.
-- Five legacy BFO profiles remain. The demo owner@demo.com profile still has a legacy is_superadmin=1 flag but no Auth mapping; the founder bootstrap is designed to retire that demo flag when the verified founder signs in.
+- Confirmed Supabase Auth identities: 1 founder; founder BFO profile linked; active platform ADMIN profiles: 1 (founder).
+- Five legacy BFO profiles remain. The demo owner@demo.com profile has had its legacy is_superadmin flag revoked; no business data or profile was deleted.
 - Three organisations exist; Deccan Distributors has no active OWNER.
 - Security Advisor warning: leaked-password protection disabled.
 
