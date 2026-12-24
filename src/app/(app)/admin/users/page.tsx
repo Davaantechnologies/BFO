@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { PageHeader, Card } from '@/components/ui';
 import { useToast } from '@/components/toast';
 import { ShieldCheck } from 'lucide-react';
+import { AdminCreateWorkspace } from '@/components/admin-create-workspace';
 
 type UserRow = {
   id: string;
@@ -69,7 +70,8 @@ export default function AdminUsersPage() {
     <div className="space-y-6">
       <PageHeader
         title="Platform · Users"
-        subtitle="Every account on the platform, their workspaces and access state."
+        subtitle="Every BFO account, its workspace memberships and access state. Create a client workspace to provision its first owner; add more people from that workspace."
+        actions={<AdminCreateWorkspace onCreated={load} />}
       />
 
       {error ? (
