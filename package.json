@@ -12,7 +12,7 @@
     "db:reset": "tsx scripts/reset.ts",
     "typecheck": "tsc --noEmit",
     "smoke": "tsx scripts/smoke.ts",
-    "test": "tsx --test tests/gst.test.ts tests/rbac.test.ts tests/supabase-token.test.ts tests/request-origin.test.ts tests/password-recovery.test.ts tests/password-recovery-prefetch.test.ts tests/runtime-db-config.test.ts tests/member-provisioning.test.ts",
+    "test": "tsx --test tests/gst.test.ts tests/rbac.test.ts tests/supabase-token.test.ts tests/request-origin.test.ts tests/password-recovery.test.ts tests/password-recovery-prefetch.test.ts tests/runtime-db-config.test.ts tests/member-provisioning.test.ts tests/supabase-admin.test.ts",
     "test:integrity": "tsx --test tests/integrity-db.test.ts",
     "stock:audit": "tsx scripts/audit-stock-tenancy.ts"
   },
