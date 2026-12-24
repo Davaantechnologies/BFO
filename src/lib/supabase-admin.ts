@@ -23,9 +23,24 @@ function getAdminConfig(): { url: string; secretKey: string } {
   return { url: auth.url, secretKey };
 }
 
+function adminApiHeaders(secretKey: string, json = false): Record<string, string> {
+  const headers: Record<string, string> = { apikey: secretKey };
+  if (json) headers['content-type'] = 'application/json';
+  // New sb_secret_ keys are API keys, not JWTs. Supabase requires them in
+  // apikey only; putting one in Authorization: Bearer makes Auth treat it as
+  // a user JWT and can cause HTTP 401. Legacy service_role keys remain JWTs.
+  if (!secretKey.startsWith('sb_secret_')) {
+    headers.Authorization = `Bearer ${secretKey}`;
+  }
+  return headers;
+}
+
 async function readSafeError(response: Response): Promise<string> {
   const body = await response.json().catch(() => ({})) as Record<string, unknown>;
   const message = String(body.msg || body.message || body.error_description || body.error || '');
+  if (response.status === 401) {
+    return 'Supabase rejected the Admin API key (HTTP 401). Confirm SUPABASE_SECRET_KEY belongs to the same project as NEXT_PUBLIC_SUPABASE_URL.';
+  }
   if (response.status === 409 || response.status === 422 || /already registered|already exists|duplicate/i.test(message)) {
     return 'A Supabase Auth account with this email already exists. Link that existing identity before creating another account.';
   }
@@ -41,11 +56,7 @@ export async function createSupabaseAuthUser(input: {
   const { url, secretKey } = getAdminConfig();
   const response = await fetch(`${url}/auth/v1/admin/users`, {
     method: 'POST',
-    headers: {
-      apikey: secretKey,
-      Authorization: `Bearer ${secretKey}`,
-      'content-type': 'application/json',
-    },
+    headers: adminApiHeaders(secretKey, true),
     body: JSON.stringify({
       email: input.email.trim().toLowerCase(),
       password: input.password,
@@ -69,10 +80,7 @@ export async function deleteSupabaseAuthUser(userId: string): Promise<void> {
   const { url, secretKey } = getAdminConfig();
   const response = await fetch(`${url}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
     method: 'DELETE',
-    headers: {
-      apikey: secretKey,
-      Authorization: `Bearer ${secretKey}`,
-    },
+    headers: adminApiHeaders(secretKey),
     cache: 'no-store',
   });
   if (!response.ok && response.status !== 404) {
