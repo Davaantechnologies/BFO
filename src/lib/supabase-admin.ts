@@ -1,3 +1,4 @@
+import 'server-only';
 import { getSupabaseAuthConfig } from './supabase-auth-constants';
 
 export interface SupabaseAdminUser {
