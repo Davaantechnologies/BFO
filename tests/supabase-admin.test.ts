@@ -68,13 +68,13 @@ test('creates a confirmed Supabase Auth user using only the server secret key', 
       assert.equal(user.email, 'person@example.com');
       assert.equal(capturedUrl, 'https://project.supabase.co/auth/v1/admin/users');
       assert.equal((capturedInit?.headers as Record<string, string>).apikey, 'sb_secret_server_only_test');
-      assert.equal((captured?.init?.headers as Record<string, string>).Authorization, 'Bearer sb_secret_server_only_test');
-      const body = JSON.parse(String(captured?.init?.body));
+      assert.equal((capturedInit?.headers as Record<string, string>).Authorization, 'Bearer sb_secret_server_only_test');
+      const body = JSON.parse(String(capturedInit?.body));
       assert.equal(body.email, 'person@example.com');
       assert.equal(body.email_confirm, true);
       assert.equal(body.password, 'temporary-password');
       assert.equal(body.user_metadata.name, 'Person Name');
-      assert.equal(captured?.init?.cache, 'no-store');
+      assert.equal(capturedInit?.cache, 'no-store');
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -101,7 +101,7 @@ test('deletes a newly created Supabase Auth user during rollback', async () => {
       await deleteSupabaseAuthUser('user-id/with-special-char');
       assert.equal(requestUrl, 'https://project.supabase.co/auth/v1/admin/users/user-id%2Fwith-special-char');
       assert.equal(requestInit?.method, 'DELETE');
-      assert.equal((request?.init?.headers as Record<string, string>).Authorization, 'Bearer sb_secret_server_only_test');
+      assert.equal((requestInit?.headers as Record<string, string>).Authorization, 'Bearer sb_secret_server_only_test');
     } finally {
       globalThis.fetch = originalFetch;
     }
