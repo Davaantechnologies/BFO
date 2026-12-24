@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   const name = String(body.name || '').trim().slice(0, 80);
   const role = String(body.role || 'SUPPORT').trim().toUpperCase();
 
-  if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) return err('Enter a valid email address', 422);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err('Enter a valid email address', 422);
   if (name.length < 2) return err('Name must contain at least 2 characters', 422);
   if (!ALLOWED_ROLES.includes(role as (typeof ALLOWED_ROLES)[number])) {
     return err('Role must be ADMIN, SUPPORT or BILLING', 422);
