@@ -47,9 +47,11 @@ test('creates a confirmed Supabase Auth user using only the server secret key', 
     SUPABASE_SERVICE_ROLE_KEY: '',
   }, async () => {
     const originalFetch = globalThis.fetch;
-    let captured: { url: string; init?: RequestInit } | null = null;
+    let capturedUrl = '';
+    let capturedInit: RequestInit | undefined;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      captured = { url: String(input), init };
+      capturedUrl = String(input);
+      capturedInit = init;
       return new Response(JSON.stringify({
         id: '11111111-2222-4333-8444-555555555555',
         email: 'person@example.com',
@@ -64,8 +66,8 @@ test('creates a confirmed Supabase Auth user using only the server secret key', 
       });
       assert.equal(user.id, '11111111-2222-4333-8444-555555555555');
       assert.equal(user.email, 'person@example.com');
-      assert.equal(captured?.url, 'https://project.supabase.co/auth/v1/admin/users');
-      assert.equal((captured?.init?.headers as Record<string, string>).apikey, 'sb_secret_server_only_test');
+      assert.equal(capturedUrl, 'https://project.supabase.co/auth/v1/admin/users');
+      assert.equal((capturedInit?.headers as Record<string, string>).apikey, 'sb_secret_server_only_test');
       assert.equal((captured?.init?.headers as Record<string, string>).Authorization, 'Bearer sb_secret_server_only_test');
       const body = JSON.parse(String(captured?.init?.body));
       assert.equal(body.email, 'person@example.com');
@@ -87,16 +89,18 @@ test('deletes a newly created Supabase Auth user during rollback', async () => {
     SUPABASE_SERVICE_ROLE_KEY: '',
   }, async () => {
     const originalFetch = globalThis.fetch;
-    let request: { url: string; init?: RequestInit } | null = null;
+    let requestUrl = '';
+    let requestInit: RequestInit | undefined;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      request = { url: String(input), init };
+      requestUrl = String(input);
+      requestInit = init;
       return new Response(null, { status: 204 });
     }) as typeof fetch;
 
     try {
       await deleteSupabaseAuthUser('user-id/with-special-char');
-      assert.equal(request?.url, 'https://project.supabase.co/auth/v1/admin/users/user-id%2Fwith-special-char');
-      assert.equal(request?.init?.method, 'DELETE');
+      assert.equal(requestUrl, 'https://project.supabase.co/auth/v1/admin/users/user-id%2Fwith-special-char');
+      assert.equal(requestInit?.method, 'DELETE');
       assert.equal((request?.init?.headers as Record<string, string>).Authorization, 'Bearer sb_secret_server_only_test');
     } finally {
       globalThis.fetch = originalFetch;
