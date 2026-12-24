@@ -1,4 +1,4 @@
-import 'server-only';
+// Server-only helper. Import only from trusted route handlers; never from client components.
 import { getSupabaseAuthConfig } from './supabase-auth-constants';
 
 export interface SupabaseAdminUser {
