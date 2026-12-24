@@ -57,13 +57,14 @@ export async function POST(req: Request) {
   }
 
   try {
-    if (existing) {
+    if (existing && temporaryPassword) {
       await db.prepare(
-        `UPDATE users
-         SET platform_role = ?, auth_user_id = COALESCE(auth_user_id, ?),
-             password_hash = CASE WHEN ? IS NULL THEN password_hash ELSE ? END
-         WHERE id = ?`,
-      ).run(role, authUserId, temporaryPassword, temporaryPassword ? hashPassword(temporaryPassword) : null, userId);
+        'UPDATE users SET platform_role = ?, auth_user_id = COALESCE(auth_user_id, ?), password_hash = ? WHERE id = ?',
+      ).run(role, authUserId, hashPassword(temporaryPassword), userId);
+    } else if (existing) {
+      await db.prepare(
+        'UPDATE users SET platform_role = ?, auth_user_id = COALESCE(auth_user_id, ?) WHERE id = ?',
+      ).run(role, authUserId, userId);
     } else {
       await db.prepare(
         `INSERT INTO users (id, name, email, password_hash, type, status, platform_role, auth_user_id)
