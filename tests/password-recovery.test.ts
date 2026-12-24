@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 const mutableEnv = process.env as unknown as Record<string, string | undefined>;
 import {
   isValidRecoveryPassword,
+  isValidRecoveryTokenHash,
   normalizeRecoveryEmail,
   passwordRecoveryRedirectUrl,
 } from '../src/lib/password-recovery';
@@ -51,4 +52,13 @@ test('rejects unsafe configured recovery redirects', () => {
     if (previousNodeEnv === undefined) delete mutableEnv.NODE_ENV;
     else mutableEnv.NODE_ENV = previousNodeEnv;
   }
+});
+
+test('accepts only structurally valid opaque recovery token hashes', () => {
+  assert.equal(isValidRecoveryTokenHash('a'.repeat(64)), true);
+  assert.equal(isValidRecoveryTokenHash('a'.repeat(20)), true);
+  assert.equal(isValidRecoveryTokenHash('short'), false);
+  assert.equal(isValidRecoveryTokenHash('x'.repeat(513)), false);
+  assert.equal(isValidRecoveryTokenHash('not a token hash'), false);
+  assert.equal(isValidRecoveryTokenHash(null), false);
 });
