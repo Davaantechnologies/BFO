@@ -220,7 +220,9 @@ export function AppShell({
           {[
             { href: '/admin', label: 'Overview', match: (p: string) => p === '/admin' },
             { href: '/admin/organizations', label: 'Organizations', match: (p: string) => p.startsWith('/admin/organizations') },
+            { href: '/admin/billing', label: 'Billing & trials', match: (p: string) => p.startsWith('/admin/billing') },
             { href: '/admin/users', label: 'Users', match: (p: string) => p.startsWith('/admin/users') },
+            { href: '/admin/team', label: 'Platform team', match: (p: string) => p.startsWith('/admin/team') },
           ].map((item) => {
             const active = item.match(pathname);
             return (
