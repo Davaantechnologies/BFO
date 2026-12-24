@@ -32,7 +32,9 @@ export default function AdminTeamPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [grantEmail, setGrantEmail] = useState('');
+  const [grantName, setGrantName] = useState('');
   const [grantRole, setGrantRole] = useState<'SUPPORT' | 'BILLING' | 'ADMIN'>('SUPPORT');
+  const [credential, setCredential] = useState<{ name: string; email: string; password: string } | null>(null);
 
   const load = () => {
     fetch('/api/admin/platform-team')
@@ -73,29 +75,43 @@ export default function AdminTeamPage() {
 
   async function grant(e: React.FormEvent) {
     e.preventDefault();
-    if (!grantEmail.trim()) return;
+    if (!grantEmail.trim() || !grantName.trim()) return;
     setBusy(true);
     try {
-      // Resolve the account first (grant works on any existing user).
-      const list = await fetch('/api/admin/users').then((r) => r.json());
-      const target = (list.users || []).find(
-        (u: { email: string }) => u.email.toLowerCase() === grantEmail.trim().toLowerCase(),
-      );
-      if (!target) throw new Error('No account with that email — they must register first');
       const res = await fetch('/api/admin/platform-team', {
-        method: 'PATCH',
+        method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ userId: target.id, role: grantRole }),
+        body: JSON.stringify({
+          email: grantEmail.trim(),
+          name: grantName.trim(),
+          role: grantRole,
+        }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Request failed');
-      toast('success', `${target.name} now has ${grantRole} access`);
+      if (!res.ok) throw new Error(data.error || 'Could not create platform account');
+      if (data.accountCreated && data.temporaryPassword) {
+        setCredential({ name: grantName.trim(), email: grantEmail.trim(), password: data.temporaryPassword });
+      } else {
+        setCredential(null);
+      }
+      toast('success', `${grantName.trim()} now has ${grantRole} platform access`);
       setGrantEmail('');
+      setGrantName('');
       load();
     } catch (err2) {
       toast('error', (err2 as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function copyTemporaryPassword() {
+    if (!credential) return;
+    try {
+      await navigator.clipboard.writeText(credential.password);
+      toast('success', 'Temporary password copied');
+    } catch {
+      toast('error', 'Clipboard access is unavailable in this browser');
     }
   }
 
@@ -124,10 +140,32 @@ export default function AdminTeamPage() {
         <Card>
           <h2 className="text-sm font-semibold text-ink-700">Grant platform access</h2>
           <p className="mt-1 text-xs text-ink-400">
-            The person needs an existing BFO account (they register normally first). You can change or revoke access
-            any time below.
+            Create an internal account directly. BFO provisions its Supabase Auth identity and grants only the selected platform role.
           </p>
+          {credential ? (
+            <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+              <p className="text-sm font-semibold text-emerald-900">{credential.name} is ready</p>
+              <p className="mt-1 text-xs text-emerald-800">{credential.email} · share these one-time login details privately.</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <code className="min-w-0 flex-1 select-all break-all rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm text-ink-800">{credential.password}</code>
+                <button type="button" className="btn-secondary btn-sm" onClick={() => void copyTemporaryPassword()}><ShieldCheck size={13} /> Copy password</button>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => setCredential(null)}>Dismiss</button>
+              </div>
+              <p className="mt-2 text-[11px] text-emerald-800">The password is shown once. The new team member should change it after signing in.</p>
+            </div>
+          ) : null}
           <form onSubmit={grant} className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <Field label="Full name">
+              <input
+                type="text"
+                value={grantName}
+                onChange={(e) => setGrantName(e.target.value)}
+                placeholder="Team member name"
+                className="input w-full"
+                minLength={2}
+                required
+              />
+            </Field>
             <Field label="Account email">
               <input
                 type="email"
@@ -149,8 +187,8 @@ export default function AdminTeamPage() {
                 <option value="ADMIN">ADMIN — full control</option>
               </select>
             </Field>
-            <button type="submit" disabled={busy} className="btn-primary btn-sm h-10 px-4 disabled:opacity-50">
-              <UserPlus size={15} className="mr-1.5" /> Grant access
+            <button type="submit" disabled={busy || !grantName.trim() || !grantEmail.trim()} className="btn-primary btn-sm h-10 px-4 disabled:opacity-50">
+              <UserPlus size={15} className="mr-1.5" /> Create account &amp; grant access
             </button>
           </form>
         </Card>

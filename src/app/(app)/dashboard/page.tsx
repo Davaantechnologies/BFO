@@ -1,6 +1,8 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { db } from '@/lib/db';
 import { getAuth, resolveOrgId, roleFor } from '@/lib/auth';
+import { platformRole } from '@/lib/admin';
 import { ensureSeeded } from '@/lib/bootstrap';
 import { monthlySeries } from '@/lib/reports';
 import { generateInsights } from '@/lib/insights';
@@ -25,7 +27,24 @@ export default async function DashboardPage({
   if (!auth) return null;
   const url = new URL('/dashboard', 'http://internal');
   const orgId = await resolveOrgId(auth, url);
-  if (!orgId) return null;
+  if (!orgId) {
+    if (platformRole(auth)) redirect('/admin');
+    return (
+      <div className="space-y-5">
+        <PageHeader
+          title="No workspace assigned"
+          subtitle="Your account is signed in, but it has not been assigned to a business workspace yet."
+        />
+        <Card className="p-6">
+          <h2 className="text-base font-semibold text-ink-800">Your workspace is not ready</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-500">
+            Ask your platform administrator to create a workspace for your business or add your account to an existing workspace.
+            Once you have access, your billing, inventory and finance dashboard will appear here.
+          </p>
+        </Card>
+      </div>
+    );
+  }
   const role = roleFor(auth, orgId);
   const sp = await searchParams;
   void sp;

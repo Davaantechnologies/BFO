@@ -5,7 +5,7 @@ import { newId, newToken, hashPassword } from '@/lib/crypto';
 import { normalizePlan } from '@/lib/plans';
 import { ensureAccounts } from '@/lib/accounting';
 import { writeAudit } from '@/lib/audit';
-import { hasRequiredAuthIdentity, SUPABASE_AUTH_INVITE_NOT_READY } from '@/lib/member-provisioning';
+import { createSupabaseAuthUser, deleteSupabaseAuthUser } from '@/lib/supabase-admin';
 
 /**
  * GET /api/admin/orgs?q=&status= — every tenant with operational rollups.
@@ -65,13 +65,27 @@ export async function POST(req: Request) {
     `SELECT id, name, email, status, auth_user_id FROM users WHERE lower(email) = ?`,
   ).get(ownerEmail)) as { id: string; name: string; email: string; status: string; auth_user_id?: string | null } | undefined;
   if (existingOwner?.status === 'SUSPENDED') return err('The selected owner account is suspended. Reactivate it first.', 422);
-  if (!hasRequiredAuthIdentity(process.env.BFO_AUTH_PROVIDER, existingOwner)) {
-    return err(SUPABASE_AUTH_INVITE_NOT_READY, 503, { code: 'SUPABASE_AUTH_INVITE_NOT_READY' });
-  }
 
+  const useSupabaseAuth = process.env.BFO_AUTH_PROVIDER === 'supabase';
   const ownerId = existingOwner?.id ?? newId('usr');
   const ownerName = existingOwner?.name ?? (ownerNameInput || ownerEmail.split('@')[0]).replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-  const temporaryPassword = existingOwner ? null : `bfo-${newToken().slice(0, 12)}`;
+  let temporaryPassword: string | null = null;
+  let ownerAuthUserId = existingOwner?.auth_user_id ?? null;
+  let createdAuthUserId: string | null = null;
+
+  if (!existingOwner || (useSupabaseAuth && !ownerAuthUserId)) {
+    temporaryPassword = `bfo-${newToken().slice(0, 16)}`;
+    if (useSupabaseAuth) {
+      try {
+        const authUser = await createSupabaseAuthUser({ email: ownerEmail, password: temporaryPassword, name: ownerName });
+        ownerAuthUserId = authUser.id;
+        createdAuthUserId = authUser.id;
+      } catch (e) {
+        return err((e as Error).message || 'Could not create the owner Auth account', 503);
+      }
+    }
+  }
+
   const orgId = newId('org');
   const trialEnds = trialDays > 0 ? new Date(Date.now() + trialDays * 86400000).toISOString() : null;
 
@@ -79,8 +93,11 @@ export async function POST(req: Request) {
     await tx(async () => {
       if (!existingOwner) {
         await db.prepare(
-          `INSERT INTO users (id, name, email, password_hash, type) VALUES (?, ?, ?, ?, 'BUSINESS')`,
-        ).run(ownerId, ownerName, ownerEmail, hashPassword(temporaryPassword!));
+          `INSERT INTO users (id, name, email, password_hash, type, auth_user_id) VALUES (?, ?, ?, ?, 'BUSINESS', ?)`,
+        ).run(ownerId, ownerName, ownerEmail, hashPassword(temporaryPassword!), ownerAuthUserId);
+      } else if (useSupabaseAuth && !existingOwner.auth_user_id && ownerAuthUserId) {
+        await db.prepare('UPDATE users SET auth_user_id = ? WHERE id = ? AND auth_user_id IS NULL')
+          .run(ownerAuthUserId, ownerId);
       }
       await db.prepare(
         `INSERT INTO organizations (id, name, legal_name, email, plan, status, trial_ends_at)
@@ -95,6 +112,10 @@ export async function POST(req: Request) {
       ).run(newId('wh'), orgId);
     });
   } catch (e) {
+    if (createdAuthUserId) {
+      try { await deleteSupabaseAuthUser(createdAuthUserId); }
+      catch (cleanupError) { console.error('[bfo] Auth rollback failed after workspace creation error:', cleanupError); }
+    }
     return err((e as Error).message || 'Could not create workspace', 422);
   }
 
@@ -105,7 +126,7 @@ export async function POST(req: Request) {
     action: 'WORKSPACE_CREATED_BY_PLATFORM',
     entity: 'organization',
     entityId: orgId,
-    details: { name, owner: ownerEmail, plan, trialDays, ownerAccountCreated: !existingOwner },
+    details: { name, owner: ownerEmail, plan, trialDays, ownerAccountCreated: Boolean(temporaryPassword) },
   });
   return json({
     ok: true,
@@ -114,7 +135,7 @@ export async function POST(req: Request) {
     owner: { id: ownerId, name: ownerName, email: ownerEmail },
     plan,
     trialEnds,
-    accountCreated: !existingOwner,
+    accountCreated: Boolean(temporaryPassword),
     temporaryPassword,
   }, 201);
 }
