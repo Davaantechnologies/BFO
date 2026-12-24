@@ -68,7 +68,7 @@ test('creates a confirmed Supabase Auth user using only the server secret key', 
       assert.equal(user.email, 'person@example.com');
       assert.equal(capturedUrl, 'https://project.supabase.co/auth/v1/admin/users');
       assert.equal((capturedInit?.headers as Record<string, string>).apikey, 'sb_secret_server_only_test');
-      assert.equal((capturedInit?.headers as Record<string, string>).Authorization, 'Bearer sb_secret_server_only_test');
+      assert.equal('Authorization' in (capturedInit?.headers as Record<string, string>), false);
       const body = JSON.parse(String(capturedInit?.body));
       assert.equal(body.email, 'person@example.com');
       assert.equal(body.email_confirm, true);
@@ -101,7 +101,39 @@ test('deletes a newly created Supabase Auth user during rollback', async () => {
       await deleteSupabaseAuthUser('user-id/with-special-char');
       assert.equal(requestUrl, 'https://project.supabase.co/auth/v1/admin/users/user-id%2Fwith-special-char');
       assert.equal(requestInit?.method, 'DELETE');
-      assert.equal((requestInit?.headers as Record<string, string>).Authorization, 'Bearer sb_secret_server_only_test');
+      assert.equal('Authorization' in (requestInit?.headers as Record<string, string>), false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+
+test('keeps Authorization Bearer for legacy service_role JWT keys', async () => {
+  await withEnv({
+    NEXT_PUBLIC_SUPABASE_URL: 'https://project.supabase.co',
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
+    SUPABASE_SECRET_KEY: '',
+    SUPABASE_SERVICE_ROLE_KEY: 'legacy-service-role-jwt',
+  }, async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedHeaders: Record<string, string> | undefined;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedHeaders = init?.headers as Record<string, string>;
+      return new Response(JSON.stringify({
+        id: '11111111-2222-4333-8444-555555555555',
+        email: 'person@example.com',
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+
+    try {
+      await createSupabaseAuthUser({
+        email: 'person@example.com',
+        password: 'temporary-password',
+        name: 'Person',
+      });
+      assert.equal(capturedHeaders?.apikey, 'legacy-service-role-jwt');
+      assert.equal(capturedHeaders?.Authorization, 'Bearer legacy-service-role-jwt');
     } finally {
       globalThis.fetch = originalFetch;
     }
