@@ -5,7 +5,7 @@ import { strictPlan } from '@/lib/plans';
 import { newId, newToken, hashPassword } from '@/lib/crypto';
 import { checkStaffSeat } from '@/lib/plans';
 import { writeAudit } from '@/lib/audit';
-import { hasRequiredAuthIdentity, SUPABASE_AUTH_INVITE_NOT_READY } from '@/lib/member-provisioning';
+import { createSupabaseAuthUser, deleteSupabaseAuthUser } from '@/lib/supabase-admin';
 
 const MEMBER_ROLES = ['OWNER', 'MANAGER', 'STAFF', 'ACCOUNTANT'];
 
@@ -59,22 +59,39 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     | { id: string; name: string; email: string; status: string; auth_user_id?: string | null }
     | undefined;
   if (existingUser?.status === 'SUSPENDED') return err('This account is suspended. Reactivate it before adding it to a tenant.', 422);
-  if (!hasRequiredAuthIdentity(process.env.BFO_AUTH_PROVIDER, existingUser)) {
-    return err(SUPABASE_AUTH_INVITE_NOT_READY, 503, { code: 'SUPABASE_AUTH_INVITE_NOT_READY' });
-  }
 
   const seatError = await checkStaffSeat(id);
   if (seatError) return err(seatError, 402, { code: 'PLAN_LIMIT' });
 
+  const useSupabaseAuth = process.env.BFO_AUTH_PROVIDER === 'supabase';
   const userId = existingUser?.id ?? newId('usr');
   const memberName = existingUser?.name ?? name;
-  const temporaryPassword = existingUser ? null : `bfo-${newToken().slice(0, 12)}`;
+  let temporaryPassword: string | null = null;
+  let authUserId = existingUser?.auth_user_id ?? null;
+  let createdAuthUserId: string | null = null;
+
+  if (!existingUser || (useSupabaseAuth && !authUserId)) {
+    temporaryPassword = `bfo-${newToken().slice(0, 16)}`;
+    if (useSupabaseAuth) {
+      try {
+        const authUser = await createSupabaseAuthUser({ email, password: temporaryPassword, name: memberName });
+        authUserId = authUser.id;
+        createdAuthUserId = authUser.id;
+      } catch (e) {
+        return err((e as Error).message || 'Could not create the member Auth account', 503);
+      }
+    }
+  }
+
   try {
     await tx(async () => {
       if (!existingUser) {
         await db.prepare(
-          `INSERT INTO users (id, name, email, password_hash, type) VALUES (?, ?, ?, ?, ?)`,
-        ).run(userId, memberName, email, hashPassword(temporaryPassword!), role === 'ACCOUNTANT' ? 'PROFESSIONAL' : 'BUSINESS');
+          `INSERT INTO users (id, name, email, password_hash, type, auth_user_id) VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run(userId, memberName, email, hashPassword(temporaryPassword!), role === 'ACCOUNTANT' ? 'PROFESSIONAL' : 'BUSINESS', authUserId);
+      } else if (useSupabaseAuth && !existingUser.auth_user_id && authUserId) {
+        await db.prepare('UPDATE users SET auth_user_id = ? WHERE id = ? AND auth_user_id IS NULL')
+          .run(authUserId, userId);
       }
       const existingMembership = await db.prepare(
         `SELECT id, status FROM memberships WHERE org_id = ? AND user_id = ?`,
@@ -88,20 +105,24 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       }
     });
   } catch (e) {
+    if (createdAuthUserId) {
+      try { await deleteSupabaseAuthUser(createdAuthUserId); }
+      catch (cleanupError) { console.error('[bfo] Auth rollback failed after member creation error:', cleanupError); }
+    }
     return err((e as Error).message || 'Could not add member', 422);
   }
 
   await writeAudit({
     orgId: id, userId: g.auth.user.id, userName: g.auth.user.name,
-    action: existingUser ? 'TENANT_MEMBER_ADDED' : 'TENANT_ACCOUNT_CREATED',
+    action: existingUser && !temporaryPassword ? 'TENANT_MEMBER_ADDED' : 'TENANT_ACCOUNT_CREATED',
     entity: 'user', entityId: userId,
-    details: { member: email, role, accountCreated: !existingUser },
+    details: { member: email, role, accountCreated: Boolean(temporaryPassword) },
   });
   return json({
     ok: true,
     user: { id: userId, name: memberName, email },
     role,
-    accountCreated: !existingUser,
+    accountCreated: Boolean(temporaryPassword),
     temporaryPassword,
   }, 201);
 }
