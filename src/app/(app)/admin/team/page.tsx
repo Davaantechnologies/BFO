@@ -187,8 +187,8 @@ export default function AdminTeamPage() {
                 <option value="ADMIN">ADMIN — full control</option>
               </select>
             </Field>
-            <button type="submit" disabled={busy} className="btn-primary btn-sm h-10 px-4 disabled:opacity-50">
-              <UserPlus size={15} className="mr-1.5" /> Grant access
+            <button type="submit" disabled={busy || !grantName.trim() || !grantEmail.trim()} className="btn-primary btn-sm h-10 px-4 disabled:opacity-50">
+              <UserPlus size={15} className="mr-1.5" /> Create account &amp; grant access
             </button>
           </form>
         </Card>
