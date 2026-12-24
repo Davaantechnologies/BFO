@@ -135,7 +135,7 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [orgOpen, setOrgOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
-  const role = activeOrg?.role || 'STAFF';
+  const role = activeOrg?.role || (hasPlatformAccess ? 'PLATFORM_ADMIN' : 'STAFF');
   const multiOrg = memberships.length > 1;
   // Platform area gets its own focused navigation — no merchant modules.
   const adminMode = hasPlatformAccess && pathname.startsWith('/admin');
@@ -238,7 +238,7 @@ export function AppShell({
               </Link>
             );
           })}
-            {adminMode ? (
+            {adminMode && memberships.length > 0 ? (
               <Link
                 href="/dashboard"
                 onClick={() => setMobileOpen(false)}
@@ -316,14 +316,25 @@ export function AppShell({
             </span>
             )}
             <div className="relative">
-              <button
-                onClick={() => setOrgOpen(!orgOpen)}
-                className="flex max-w-[220px] items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-sm font-semibold text-ink-800 hover:bg-ink-50"
-              >
-                <Building2 size={14} className="text-brand-600 shrink-0" />
-                <span className="truncate">{activeOrg?.org_name || 'No workspace'}</span>
-                {(multiOrg || memberships.length > 0) && <ChevronDown size={14} className="text-ink-400 shrink-0" />}
-              </button>
+              {activeOrg ? (
+                <button
+                  onClick={() => setOrgOpen(!orgOpen)}
+                  className="flex max-w-[220px] items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-sm font-semibold text-ink-800 hover:bg-ink-50"
+                >
+                  <Building2 size={14} className="text-brand-600 shrink-0" />
+                  <span className="truncate">{activeOrg.org_name}</span>
+                  {(multiOrg || memberships.length > 0) && <ChevronDown size={14} className="text-ink-400 shrink-0" />}
+                </button>
+              ) : hasPlatformAccess ? (
+                <Link href="/admin/organizations" className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1.5 text-sm font-semibold text-brand-800 hover:bg-brand-100">
+                  <Building2 size={14} className="shrink-0" />
+                  <span>Manage workspaces</span>
+                </Link>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-ink-50 px-2.5 py-1.5 text-sm font-semibold text-ink-500">
+                  <Building2 size={14} className="shrink-0" /> No workspace assigned
+                </span>
+              )}
               {orgOpen ? (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setOrgOpen(false)} />
@@ -384,7 +395,7 @@ export function AppShell({
                 <div className="hidden text-left sm:block">
                   <p className="text-xs font-semibold text-ink-800 leading-tight">{user.name}</p>
                   <p className="text-[10px] uppercase tracking-wide text-ink-400">
-                    {adminMode ? 'Platform admin' : role}
+                    {adminMode || (hasPlatformAccess && !activeOrg) ? 'Platform admin' : role}
                   </p>
                 </div>
                 <ChevronDown size={14} className="text-ink-400 hidden sm:block" />
