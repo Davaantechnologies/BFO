@@ -40,3 +40,12 @@ export function normalizeRecoveryEmail(value: unknown): string | null {
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
   return email;
 }
+
+/**
+ * Supabase token hashes are opaque one-time credentials. Keep validation
+ * deliberately structural; Supabase remains the authority on validity.
+ */
+export function isValidRecoveryTokenHash(value: unknown): value is string {
+  return typeof value === 'string' && value.length >= 20 && value.length <= 512 &&
+    /^[A-Za-z0-9_-]+$/.test(value);
+}
